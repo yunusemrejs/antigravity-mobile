@@ -73,7 +73,9 @@ import io.github.yunusemrejs.antigravitymobile.data.StoredCredentials
 import io.github.yunusemrejs.antigravitymobile.service.AntigravityMonitorService
 import io.github.yunusemrejs.antigravitymobile.ui.components.ChatTopBar
 import io.github.yunusemrejs.antigravitymobile.ui.components.MetaBadge
+import io.github.yunusemrejs.antigravitymobile.ui.components.describeConnectionEndpoint
 import io.github.yunusemrejs.antigravitymobile.ui.components.formatRelativeTime
+import io.github.yunusemrejs.antigravitymobile.ui.components.sanitizeHostDisplayName
 import io.github.yunusemrejs.antigravitymobile.ui.theme.LocalAntigravityStatusColors
 
 /**
@@ -130,6 +132,10 @@ fun ControlScreen(
 
     val activeDevices = remember(devices) { devices.filter { !it.revoked } }
     val readyMcpCount = remember(mcpServers) { mcpServers.count { it.ready } }
+    val endpoint = remember(credentials?.baseUrl) { describeConnectionEndpoint(credentials?.baseUrl) }
+    val cleanHostName = remember(credentials?.hostName, endpoint) {
+        sanitizeHostDisplayName(credentials?.hostName, endpoint)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -140,7 +146,11 @@ fun ControlScreen(
                 hasRunningActivity = hasRunningActivity,
                 hasUnreadAlerts = hasUnreadAlerts,
                 titleOverride = "Control & MCP",
-                subtitleOverride = credentials?.hostName ?: "Not paired",
+                subtitleOverride = if (credentials != null) {
+                    "${endpoint.badgeLabel} · ${endpoint.shortEndpoint}"
+                } else {
+                    "Not paired"
+                },
                 onOpenMenu = onOpenMenu,
                 extraActions = {
                     IconButton(onClick = onRefreshControl, modifier = Modifier.size(44.dp)) {
@@ -163,6 +173,64 @@ fun ControlScreen(
                 .padding(top = innerPadding.calculateTopPadding())
                 .navigationBarsPadding(),
         ) {
+            // 0. Active Connection & Quick Sign-Out Card (top of screen — zero scrolling!)
+            if (credentials != null) {
+                item(key = "connection_section") {
+                    SettingsGroupSection(
+                        title = "CONNECTION",
+                        trailingAction = {
+                            MetaBadge(
+                                icon = null,
+                                text = endpoint.modeLabel,
+                                container = if (endpoint.isTunnel) statusColors.runningContainer else statusColors.neutralContainer,
+                                contentColor = if (endpoint.isTunnel) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = cleanHostName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = credentials.baseUrl,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { showUnpairConfirm = true },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, statusColors.error.copy(alpha = 0.55f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = statusColors.error),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LinkOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Sign Out & Switch QR",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. MCP Servers Grouped Section
             item(key = "mcp_section") {
                 SettingsGroupSection(

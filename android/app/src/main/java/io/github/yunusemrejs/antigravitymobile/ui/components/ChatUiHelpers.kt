@@ -483,3 +483,65 @@ fun MetaBadge(
         }
     }
 }
+
+private val RAW_IPV4_RE = Regex("^(\\d{1,3}\\.){3}\\d{1,3}$")
+
+data class ConnectionEndpointInfo(
+    val modeLabel: String,
+    val badgeLabel: String,
+    val shortEndpoint: String,
+    val isTunnel: Boolean,
+    val isLocal: Boolean,
+)
+
+fun describeConnectionEndpoint(baseUrl: String?): ConnectionEndpointInfo {
+    val raw = baseUrl?.trim().orEmpty()
+    if (raw.isEmpty()) {
+        return ConnectionEndpointInfo("Not connected", "Offline", "Not paired", isTunnel = false, isLocal = false)
+    }
+    val uri = runCatching { java.net.URI(raw) }.getOrNull()
+    val scheme = uri?.scheme?.lowercase().orEmpty()
+    val host = uri?.host?.lowercase().orEmpty()
+    val port = uri?.port ?: -1
+    val portSuffix = if (port > 0 && !((scheme == "https" && port == 443) || (scheme == "http" && port == 80))) ":$port" else ""
+    val hostDisplay = (host + portSuffix).ifBlank { raw }
+
+    return when {
+        host.endsWith(".trycloudflare.com") -> ConnectionEndpointInfo(
+            modeLabel = "Cloudflare Tunnel",
+            badgeLabel = "Tunnel",
+            shortEndpoint = host,
+            isTunnel = true,
+            isLocal = false,
+        )
+        host == "127.0.0.1" || host == "localhost" || host == "10.0.2.2" || host == "::1" -> ConnectionEndpointInfo(
+            modeLabel = "Local / ADB",
+            badgeLabel = "Local",
+            shortEndpoint = hostDisplay,
+            isTunnel = false,
+            isLocal = true,
+        )
+        scheme == "https" && !RAW_IPV4_RE.matches(host) && !host.endsWith(".local") -> ConnectionEndpointInfo(
+            modeLabel = "Remote HTTPS",
+            badgeLabel = "Tunnel",
+            shortEndpoint = hostDisplay,
+            isTunnel = true,
+            isLocal = false,
+        )
+        else -> ConnectionEndpointInfo(
+            modeLabel = "Wi-Fi LAN",
+            badgeLabel = "LAN",
+            shortEndpoint = hostDisplay,
+            isTunnel = false,
+            isLocal = false,
+        )
+    }
+}
+
+fun sanitizeHostDisplayName(hostName: String?, endpoint: ConnectionEndpointInfo): String {
+    val clean = hostName?.trim().orEmpty()
+    if (clean.isEmpty() || RAW_IPV4_RE.matches(clean) || clean.equals("localhost", ignoreCase = true)) {
+        return if (endpoint.isTunnel) "Cloudflare Tunnel" else "Antigravity Host"
+    }
+    return clean
+}

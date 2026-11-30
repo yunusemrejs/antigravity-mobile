@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.EditNote
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,8 +42,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +76,7 @@ import io.github.yunusemrejs.antigravitymobile.ui.viewmodel.AppSurface
 @Composable
 fun ChatSidebarSheet(
     hostName: String,
+    bridgeUrl: String? = null,
     streamState: StreamConnectionState,
     overview: Overview?,
     activeSurface: AppSurface,
@@ -91,10 +98,14 @@ fun ChatSidebarSheet(
     onSelectSession: (String) -> Unit,
     onToggleDarkTheme: () -> Unit,
     onOpenAlerts: () -> Unit,
+    onUnpair: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val statusColors = LocalAntigravityStatusColors.current
     val groupedSessions = remember(sessions) { groupSessionsChronologically(sessions) }
+    val endpoint = remember(bridgeUrl) { describeConnectionEndpoint(bridgeUrl) }
+    val displayHost = remember(hostName, endpoint) { sanitizeHostDisplayName(hostName, endpoint) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
     val activeSwarms = overview?.counts?.swarmsActive ?: 0
     val workingAgents = overview?.counts?.agentsWorking ?: 0
     val mcpReady = overview?.counts?.mcpReady ?: 0
@@ -293,7 +304,7 @@ fun ChatSidebarSheet(
                 }
             }
 
-            // 3. Sticky Host Status Footer + Theme & Alerts toggles
+            // 3. Sticky Host Status Footer + Transport Badge + Theme, Alerts & 1-Tap Sign Out
             HorizontalDivider(thickness = 1.dp, color = statusColors.borderSubtle)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -315,11 +326,36 @@ fun ChatSidebarSheet(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = displayHost,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (endpoint.isTunnel) statusColors.runningContainer else statusColors.neutralContainer,
+                        ) {
+                            Text(
+                                text = endpoint.badgeLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (endpoint.isTunnel) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                     Text(
-                        text = "${hostName.ifBlank { "Antigravity-Host" }} · $statusLabel",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = "$statusLabel · ${endpoint.shortEndpoint}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -327,26 +363,26 @@ fun ChatSidebarSheet(
 
                 IconButton(
                     onClick = onToggleDarkTheme,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                         contentDescription = "Toggle theme",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
                 IconButton(
                     onClick = onOpenAlerts,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Box {
                         Icon(
                             imageVector = Icons.Rounded.Notifications,
                             contentDescription = "Alerts",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                         if (alertsCount > 0) {
                             Box(
@@ -359,8 +395,47 @@ fun ChatSidebarSheet(
                         }
                     }
                 }
+
+                IconButton(
+                    onClick = { showSignOutConfirm = true },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = "Sign out and switch bridge",
+                        tint = statusColors.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
+    }
+
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            title = { Text("Sign Out & Switch Bridge?") },
+            text = {
+                Text(
+                    "Disconnect from ${endpoint.modeLabel} (${endpoint.shortEndpoint}) and return to the QR scanner?",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutConfirm = false
+                        onUnpair()
+                    },
+                ) {
+                    Text("Sign Out", color = statusColors.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

@@ -37,6 +37,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Regenerated all repository screenshots (`docs/screenshots/01`–`06`) using 100% air-gapped synthetic demo data.
 
 ### Fixed
+- **1-Tap Sign Out & Accurate Cloudflare Tunnel Transport Display (`server/`, `android/`, `mobile-web/`):**
+  - Fixed `server/store.mjs` (`resolveCleanHostName`) to stop storing macOS DHCP reverse-DNS LAN IPs (e.g., `192.168.2.102`) as `hostName` in `server-config.json` (auto-healing existing IP hostnames to macOS `ComputerName` / `"Antigravity Host"`).
+  - Added endpoint transport classification (`Tunnel` / `LAN` / `Local`) and IP-hostname sanitization across both Native Android (`ChatUiHelpers.kt`, `ChatSidebarSheet.kt`, `ControlScreen.kt`) and PWA (`mobile-web/app.js`, `index.html`, `styles.css`, `sw.js` `agm-pwa-v12`) so Cloudflare Tunnel sessions clearly display the `Tunnel` badge and `*.trycloudflare.com` hostname instead of looking like a local IP.
+  - Added an instant **Sign Out** button right in the Left Sidebar Footer AND a top-of-screen **Connection & Sign Out** card in Control & MCP (no more scrolling to the bottom of Settings to disconnect or scan a new QR code).
 - **Mobile Prompt Dispatch (`lsConnected: false`) & `PreToolUse` Hook Contract (`server/`, `bin/`, `hooks/`, `ui-src/`):**
   - Added loopback-only, secret-guarded in-memory LS linking (`POST /api/v1/internal/ls-context` + `antigravity-mobile link-ls`), shared plugin `DATA_DIR` resolution in `server/store.mjs`, automatic model-tier fallback if an exotic model alias is rejected, and Side Pane status guidance so prompts sent from mobile execute live via `ConversationService/CreateConversation` instead of stalling in `queued_outbox`.
   - Fixed `hooks/pre-tool-use.mjs` and `hooks/stop.mjs` to always emit an explicit `"decision"` field (`"allow"` pass-through, `"ask"` unapproved high-impact fallback) per Antigravity's `PreToolUse` contract.

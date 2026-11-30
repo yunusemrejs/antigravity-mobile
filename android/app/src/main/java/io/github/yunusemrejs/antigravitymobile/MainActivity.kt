@@ -180,6 +180,7 @@ private fun AntigravityChatRootShell(
         drawerContent = {
             ChatSidebarSheet(
                 hostName = hostName,
+                bridgeUrl = uiState.credentials?.baseUrl,
                 streamState = uiState.streamState,
                 overview = uiState.overview,
                 activeSurface = uiState.activeSurface,
@@ -201,6 +202,7 @@ private fun AntigravityChatRootShell(
                 onSelectSession = { sessionId -> closeDrawerAndRun { viewModel.openSession(sessionId) } },
                 onToggleDarkTheme = viewModel::toggleDarkTheme,
                 onOpenAlerts = { closeDrawerAndRun { viewModel.selectSurface(AppSurface.CONTROL) } },
+                onUnpair = { closeDrawerAndRun { viewModel.unpair() } },
             )
         },
     ) {

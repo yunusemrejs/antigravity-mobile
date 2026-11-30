@@ -2119,29 +2119,81 @@ function dotClassForStatus(status, { isWorker = false } = {}) {
   return 'dot-muted';
 }
 
+const RAW_IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+
+function describeBridgeEndpoint(baseUrl) {
+  const raw = String(baseUrl || '').trim();
+  if (!raw) {
+    return { modeLabel: 'Not connected', badgeLabel: 'Offline', shortEndpoint: 'Not paired', isTunnel: false, isLocal: false };
+  }
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    const portSuffix = u.port && !((u.protocol === 'https:' && u.port === '443') || (u.protocol === 'http:' && u.port === '80')) ? `:${u.port}` : '';
+    const hostDisplay = `${host}${portSuffix}`;
+    if (host.endsWith('.trycloudflare.com')) {
+      return { modeLabel: 'Cloudflare Tunnel', badgeLabel: 'Tunnel', shortEndpoint: host, isTunnel: true, isLocal: false };
+    }
+    if (host === '127.0.0.1' || host === 'localhost' || host === '10.0.2.2' || host === '::1') {
+      return { modeLabel: 'Local / ADB', badgeLabel: 'Local', shortEndpoint: hostDisplay, isTunnel: false, isLocal: true };
+    }
+    if (u.protocol === 'https:' && !RAW_IPV4_RE.test(host) && !host.endsWith('.local')) {
+      return { modeLabel: 'Remote HTTPS', badgeLabel: 'Tunnel', shortEndpoint: hostDisplay, isTunnel: true, isLocal: false };
+    }
+    return { modeLabel: 'Wi-Fi LAN', badgeLabel: 'LAN', shortEndpoint: hostDisplay, isTunnel: false, isLocal: false };
+  } catch {
+    return { modeLabel: 'Bridge', badgeLabel: 'LAN', shortEndpoint: raw, isTunnel: false, isLocal: false };
+  }
+}
+
+function sanitizeHostDisplayName(rawHostName, endpoint) {
+  const clean = String(rawHostName || '').trim();
+  if (!clean || RAW_IPV4_RE.test(clean) || clean.toLowerCase() === 'localhost') {
+    return endpoint?.isTunnel ? 'Cloudflare Tunnel' : 'Antigravity Host';
+  }
+  return clean;
+}
+
 function renderConnectionStatus() {
-  const hostName = state.auth?.hostName || 'Antigravity';
+  const endpoint = describeBridgeEndpoint(state.auth?.baseUrl);
+  const hostName = sanitizeHostDisplayName(state.auth?.hostName, endpoint);
   const sseText = state.sseStatus === 'live' ? 'Live' : state.sseStatus === 'offline' ? 'Offline' : 'Syncing';
   const dotCls = state.sseStatus === 'live' ? 'dot-live' : state.sseStatus === 'offline' ? 'dot-rose' : 'dot-amber';
   const runningCount = state.sessions.filter((s) => s.running).length;
 
   const sbHost = $('sb-host-name');
   if (sbHost) sbHost.textContent = hostName;
-  const sbLabel = $('sb-live-label');
-  if (sbLabel) sbLabel.textContent = sseText;
+  const sbPill = $('sb-transport-pill');
+  if (sbPill) {
+    sbPill.textContent = endpoint.badgeLabel;
+    sbPill.classList.toggle('is-tunnel', endpoint.isTunnel);
+  }
+  const sbSub = $('sb-endpoint-sub');
+  if (sbSub) sbSub.textContent = `${sseText} · ${endpoint.shortEndpoint}`;
   const sbDot = $('sb-live-dot');
   if (sbDot) sbDot.className = `status-dot ${dotCls}`;
 
+  const ctrlMode = $('ctrl-conn-mode');
+  if (ctrlMode) {
+    ctrlMode.textContent = endpoint.modeLabel;
+    ctrlMode.classList.toggle('is-tunnel', endpoint.isTunnel);
+  }
+  const ctrlHost = $('ctrl-conn-host');
+  if (ctrlHost) ctrlHost.textContent = hostName;
+  const ctrlUrl = $('ctrl-conn-url');
+  if (ctrlUrl) ctrlUrl.textContent = state.auth?.baseUrl || '—';
+
   const msHost = $('model-sheet-host');
-  if (msHost) msHost.textContent = hostName;
+  if (msHost) msHost.textContent = `${hostName} · ${endpoint.badgeLabel}`;
   const msDot = $('model-sheet-status-dot');
   if (msDot) msDot.className = `status-dot ${dotCls}`;
   const msSub = $('model-sheet-status-text');
   if (msSub) {
     const parts = [
       sseText,
+      endpoint.shortEndpoint,
       runningCount > 0 ? `${runningCount} running` : 'Idle',
-      state.lsConnected === true ? 'LS connected' : state.lsConnected === false ? 'Local FS' : '',
+      state.lsConnected === true ? 'LS connected' : state.lsConnected === false ? 'Read-only' : '',
     ].filter(Boolean);
     msSub.textContent = parts.join(' · ');
   }
@@ -2829,8 +2881,9 @@ function renderDiagnostics() {
     const el = $(id);
     if (el) el.textContent = String(val || '—');
   };
-  set('diag-host', state.auth?.hostName || '—');
-  set('diag-url', state.auth?.baseUrl || '—');
+  const endpoint = describeBridgeEndpoint(state.auth?.baseUrl);
+  set('diag-host', sanitizeHostDisplayName(state.auth?.hostName, endpoint));
+  set('diag-url', `${endpoint.modeLabel} · ${state.auth?.baseUrl || '—'}`);
   set('diag-ls', state.lsConnected === true ? 'Connected' : state.lsConnected === false ? 'Local FS' : state.lsMode || '—');
   set('diag-health', state.healthStatus ? (state.healthStatus.ok ? `OK${state.healthStatus.version ? ` · v${state.healthStatus.version}` : ''}` : 'Unreachable') : '—');
   set('diag-device', shortId(state.currentDeviceId || state.auth?.deviceId));
@@ -5162,21 +5215,25 @@ function bindEvents() {
     });
   });
 
-  $('btn-unpair')?.addEventListener('click', () => {
+  const promptUnpairConfirm = () => {
+    const ep = describeBridgeEndpoint(state.auth?.baseUrl);
     openConfirm({
-      title: 'Unpair & Sign Out',
-      body: 'Remove saved credentials from this browser and disconnect?',
-      okLabel: 'Unpair',
+      title: 'Sign Out & Switch Bridge',
+      body: `Disconnect from ${ep.modeLabel} (${ep.shortEndpoint}) and return to QR pairing?`,
+      okLabel: 'Sign Out',
       onConfirm: async () => {
         stopLiveSync();
         closeSidebar();
         closeAllModals();
         clearAuth();
         showPairView();
-        showToast('Unpaired cleanly', 'info');
+        showToast('Signed out cleanly', 'info');
       },
     });
-  });
+  };
+  $('btn-unpair')?.addEventListener('click', promptUnpairConfirm);
+  $('btn-sidebar-unpair')?.addEventListener('click', promptUnpairConfirm);
+  $('btn-control-unpair-top')?.addEventListener('click', promptUnpairConfirm);
 
   // Rename & Confirm modals
   $('form-rename')?.addEventListener('submit', handleRenameSubmit);

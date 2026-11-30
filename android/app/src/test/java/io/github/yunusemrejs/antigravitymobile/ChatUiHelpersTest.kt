@@ -129,4 +129,24 @@ class ChatUiHelpersTest {
         assertTrue(highlighted.spanStyles.isNotEmpty())
         assertEquals(codeBlock?.code.orEmpty(), highlighted.text)
     }
+
+    @Test
+    fun `classifies Cloudflare Tunnel vs LAN vs Local endpoints and hides raw LAN IP hostname on Tunnel`() {
+        val tunnel = describeConnectionEndpoint("https://demo-app-1234.trycloudflare.com")
+        assertTrue(tunnel.isTunnel)
+        assertEquals("Tunnel", tunnel.badgeLabel)
+        assertEquals("Cloudflare Tunnel", tunnel.modeLabel)
+        assertEquals("demo-app-1234.trycloudflare.com", tunnel.shortEndpoint)
+        assertEquals("Cloudflare Tunnel", sanitizeHostDisplayName("192.168.2.102", tunnel))
+        assertEquals("MacBook Pro", sanitizeHostDisplayName("MacBook Pro", tunnel))
+
+        val lan = describeConnectionEndpoint("http://192.168.2.102:18765")
+        assertTrue(!lan.isTunnel && !lan.isLocal)
+        assertEquals("LAN", lan.badgeLabel)
+        assertEquals("192.168.2.102:18765", lan.shortEndpoint)
+
+        val local = describeConnectionEndpoint("http://127.0.0.1:18765")
+        assertTrue(local.isLocal)
+        assertEquals("Local", local.badgeLabel)
+    }
 }

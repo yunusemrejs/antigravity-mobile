@@ -9,8 +9,41 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const IP_HOSTNAME_RE = /^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-f:]+$/i;
+
+/**
+ * Resolves a human-friendly machine name instead of a DHCP reverse-DNS LAN IP
+ * (macOS `os.hostname()` frequently returns `192.168.x.x` on Wi-Fi, which misleads
+ * Cloudflare Tunnel clients into displaying a local LAN IP as the connected host).
+ */
+export function resolveCleanHostName() {
+  const clean = (val) => String(val || "").trim().replace(/\.local$/i, "");
+  const isUsable = (val) => Boolean(val && !IP_HOSTNAME_RE.test(val) && !/^localhost$/i.test(val));
+
+  if (process.platform === "darwin") {
+    for (const key of ["ComputerName", "LocalHostName"]) {
+      try {
+        const out = clean(
+          execFileSync("/usr/sbin/scutil", ["--get", key], {
+            encoding: "utf8",
+            timeout: 600,
+            stdio: ["ignore", "pipe", "ignore"],
+          })
+        );
+        if (isUsable(out)) return out.slice(0, 48);
+      } catch {
+        // fall through
+      }
+    }
+  }
+
+  const raw = clean(os.hostname());
+  if (isUsable(raw)) return raw.slice(0, 48);
+  return "Antigravity Host";
+}
 const MAX_NDJSON_BYTES = 512 * 1024;
 const MAX_LOG_BYTES = 256 * 1024;
 
@@ -208,8 +241,8 @@ export function getServerConfig(dataDir) {
     cfg.internalNotifySecret = crypto.randomBytes(32).toString("hex");
     dirty = true;
   }
-  if (!cfg.hostName) {
-    cfg.hostName = os.hostname().replace(/\.local$/i, "") || "Antigravity Host";
+  if (!cfg.hostName || IP_HOSTNAME_RE.test(String(cfg.hostName).trim())) {
+    cfg.hostName = resolveCleanHostName();
     dirty = true;
   }
   if (!cfg.createdAt) {
