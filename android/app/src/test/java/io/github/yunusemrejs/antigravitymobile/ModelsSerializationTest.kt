@@ -104,6 +104,9 @@ class ModelsSerializationTest {
                   "status": "DONE"
                 }
               ],
+              "totalEvents": 42,
+              "oldestIndex": 40,
+              "hasMore": true,
               "children": [],
               "swarm": null,
               "outbox": []
@@ -115,6 +118,9 @@ class ModelsSerializationTest {
         assertEquals("conv-123", detail.session.id)
         assertTrue(detail.session.pinned)
         assertEquals(2, detail.events.size)
+        assertEquals(42, detail.totalEvents)
+        assertEquals(40, detail.oldestIndex)
+        assertTrue(detail.hasMore)
         val assistantEvent = detail.events[1]
         assertEquals(1, assistantEvent.toolCalls.size)
         assertEquals("run_command", assistantEvent.toolCalls.first().name)

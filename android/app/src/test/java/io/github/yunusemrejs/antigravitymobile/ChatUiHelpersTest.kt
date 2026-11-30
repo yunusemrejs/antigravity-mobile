@@ -89,4 +89,44 @@ class ChatUiHelpersTest {
         assertEquals(12, lines[5].oldLine)
         assertEquals(13, lines[5].newLine)
     }
+
+    @Test
+    fun `parses GFM markdown tables horizontal rules and syntax highlights code`() {
+        val md = """
+            ## Summary
+
+            | File | Delta | Status |
+            | --- | --- | --- |
+            | `retry.ts` | +42 / -8 | Verified |
+            | `store.ts` | +12 / -3 | Verified |
+
+            ---
+
+            > All retries enforce bounded exponential backoff.
+
+            ```ts
+            const maxAttempts = 5;
+            return "ok";
+            ```
+        """.trimIndent()
+
+        val blocks = parseMarkdownBlocks(md)
+        assertTrue(blocks.any { it is MarkdownBlock.Heading && it.level == 2 })
+        val table = blocks.filterIsInstance<MarkdownBlock.Table>().firstOrNull()
+        assertTrue(table != null)
+        assertEquals(listOf("File", "Delta", "Status"), table?.headers)
+        assertEquals(2, table?.rows?.size)
+        assertTrue(blocks.any { it is MarkdownBlock.HorizontalRule })
+        assertTrue(blocks.any { it is MarkdownBlock.BlockQuote })
+        val codeBlock = blocks.filterIsInstance<MarkdownBlock.CodeBlock>().firstOrNull()
+        assertEquals("ts", codeBlock?.language)
+
+        val highlighted = highlightCodeAnnotatedString(
+            code = codeBlock?.code.orEmpty(),
+            language = "ts",
+            isDark = true,
+        )
+        assertTrue(highlighted.spanStyles.isNotEmpty())
+        assertEquals(codeBlock?.code.orEmpty(), highlighted.text)
+    }
 }

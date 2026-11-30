@@ -684,6 +684,28 @@ test("Root-cause #23 invariants: project session filter, >300KB intact transcrip
       { headers: auth }
     );
     assert.equal(unknownProjRes.status, 404);
+
+    // Cursor pagination & mtime cache on GET /api/v1/sessions/:id?maxEvents=&before=
+    const latestPage = await fetch(
+      `${bridge.localUrl}/api/v1/sessions/sess-alpha-1?maxEvents=10`,
+      { headers: auth }
+    ).then((r) => r.json());
+    assert.equal(latestPage.ok, true);
+    assert.equal(latestPage.events.length, 10);
+    assert.ok(latestPage.totalEvents >= 80, `Expected >=80 totalEvents, got ${latestPage.totalEvents}`);
+    assert.equal(latestPage.hasMore, true);
+    assert.equal(latestPage.oldestIndex, latestPage.totalEvents - 10);
+    assert.match(latestPage.events[latestPage.events.length - 1].text, /Merged continuation response!/);
+
+    const olderPage = await fetch(
+      `${bridge.localUrl}/api/v1/sessions/sess-alpha-1?maxEvents=10&before=${latestPage.oldestIndex}`,
+      { headers: auth }
+    ).then((r) => r.json());
+    assert.equal(olderPage.ok, true);
+    assert.equal(olderPage.events.length, 10);
+    assert.equal(olderPage.oldestIndex, latestPage.oldestIndex - 10);
+    assert.equal(olderPage.hasMore, true);
+    assertNoFloatNumbers(olderPage, "/api/v1/sessions/sess-alpha-1?before=");
   } finally {
     await bridge.close();
     await new Promise((r) => mockLs.close(r));

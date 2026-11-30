@@ -210,6 +210,7 @@ private fun AntigravityChatRootShell(
                     hasRunningActivity = hasRunningActivity,
                     hasUnreadAlerts = hasUnreadAlerts,
                     isLoading = uiState.isLoadingSessionDetail,
+                    isLoadingOlderEvents = uiState.isLoadingOlderEvents,
                     isSendingPrompt = uiState.isSendingPrompt,
                     onOpenMenu = ::openDrawer,
                     onBackToProject = viewModel::closeSessionDetail,
@@ -224,6 +225,7 @@ private fun AntigravityChatRootShell(
                             viewModel.refreshAll()
                         }
                     },
+                    onLoadOlderMessages = viewModel::loadOlderSessionEvents,
                     onStartNewSession = { prompt, model, project ->
                         viewModel.createSession(
                             title = "",

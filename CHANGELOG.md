@@ -18,6 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added native Compose `WorkspaceDiffBottomSheet` and PWA `#modal-diff-sheet` accessible in 1 tap from Project Workspaces and active Chats, with horizontal-scrolling color-coded unified diffs, old/new line numbers, and Copy Diff action.
 - **Focused Google Antigravity Scope (`bin/cli.mjs`, `README.md`, `package.json`):**
   - Removed unnecessary third-party coding harness targets (Claude Code, Codex, OpenCode, Cursor, Windsurf, Gemini CLI, Copilot), `.claude-plugin/marketplace.json`, and `docs/HARNESS_SETUP.md` so the CLI, docs, and package focus exclusively on Google Antigravity.
+- **Bottom-Anchored Virtualized Chat, 1-Tap Swarm Access & Upgraded Chat Visuals (`server/`, `android/`, `mobile-web/`):**
+  - Added mtime+size-keyed in-memory `transcriptCache` and cursor pagination (`?maxEvents=40&before=<index>` returning `totalEvents`, `oldestIndex`, `hasMore`) to `GET /api/v1/sessions/:id` so long conversations open in `<15ms` and page upward seamlessly.
+  - Switched native Android chat to a bottom-anchored virtualized `LazyColumn(reverseLayout = true)` with stable unique keys, `contentType`, and automatic upward infinite scroll; upgraded the PWA transcript with bottom-anchored session open, DOM windowing (`content-visibility: auto` + virtualized spacer window for long threads), and scroll-anchored upward pagination.
+  - Added a 1-tap **Pinned Live Swarm Banner** directly beneath the chat top bar plus a 1-tap top-bar Swarm shortcut whenever a session has an attached Swarm (no overflow menu required).
+  - Upgraded chat Markdown & emphasis across both Android and PWA: zero-dependency syntax highlighting in fenced code blocks, scrollable GFM tables, accent-bordered blockquotes, tinted inline `code` badges, interactive bordered tool/thinking pill chips with status dots & tool-name previews, asymmetric user bubbles, and assistant model/timestamp/Copy footers.
+  - Regenerated all repository screenshots (`docs/screenshots/01`–`06`) using 100% air-gapped synthetic demo data.
 
 ### Fixed
 - **macOS APFS Floating-Point `mtimeMs` Crash in Native Android Client:** Node.js `fs.statSync().mtimeMs` returns sub-millisecond floating-point numbers on APFS (for example `1795998623021.0103`), which caused strict Kotlin `kotlinx.serialization` `Long` deserialization to fail at `$.swarm.mtimeMs` when opening swarm-backed sessions, swarms, or overview payloads.

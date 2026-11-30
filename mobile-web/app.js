@@ -71,6 +71,11 @@ const state = {
   openProjectSessions: [],
   openSessionId: null,
   openSessionDetail: null,
+  sessionPagination: { totalEvents: 0, oldestIndex: 0, hasMore: false, loadingOlder: false },
+  sessionForceBottom: false,
+  sessionVirtualBlocks: [],
+  sessionVirtualWindow: { start: 0, end: 0 },
+  sessionHeightCache: new Map(),
   activeContinuationId: null,
   optimisticTurns: [], // { id, text, createdAt, status: 'sending'|'sent' }
   awaitingReplyUntil: 0,
@@ -153,6 +158,22 @@ function composeModelId(baseId, effort, catalog = getModelCatalog()) {
     return `${entry.id}-${clamped}`;
   }
   return cleanEffort ? `${split.baseId}-${cleanEffort}` : split.baseId;
+}
+
+function shortModelLabel(rawModel, catalog = getModelCatalog()) {
+  const clean = String(rawModel || '').trim();
+  if (!clean) return '';
+  const split = splitModelAndEffort(clean, catalog);
+  const entry = catalog.find((m) => m.id.toLowerCase() === split.baseId.toLowerCase());
+  const baseLabel =
+    entry?.label ||
+    split.baseId
+      .split('-')
+      .filter(Boolean)
+      .map((p) => (/^(gpt|oss)$/i.test(p) ? p.toUpperCase() : p.charAt(0).toUpperCase() + p.slice(1)))
+      .join(' ');
+  const effort = EFFORT_SHORT_LABELS[split.effort] || '';
+  return effort ? `${baseLabel} · ${effort}` : baseLabel;
 }
 
 function loadSavedModel() {
@@ -449,29 +470,98 @@ function renderInlineMarkdown(escapedLine, { highlightMentions = false } = {}) {
   return s;
 }
 
+const CODE_KEYWORDS = new Set([
+  'abstract', 'and', 'as', 'async', 'await', 'bool', 'boolean', 'break', 'case', 'catch',
+  'class', 'companion', 'const', 'continue', 'data', 'def', 'default', 'defer', 'delete',
+  'do', 'elif', 'else', 'enum', 'export', 'extends', 'false', 'final', 'finally', 'fn',
+  'for', 'from', 'fun', 'func', 'function', 'go', 'if', 'impl', 'implements', 'import',
+  'in', 'init', 'int', 'interface', 'internal', 'is', 'let', 'match', 'mut', 'new', 'nil',
+  'none', 'not', 'null', 'object', 'open', 'or', 'override', 'package', 'pass', 'private',
+  'protected', 'pub', 'public', 'raise', 'readonly', 'return', 'sealed', 'self', 'static',
+  'string', 'struct', 'super', 'suspend', 'switch', 'this', 'throw', 'throws', 'trait',
+  'true', 'try', 'type', 'typeof', 'undefined', 'use', 'val', 'var', 'void', 'when',
+  'where', 'while', 'with', 'yield',
+  'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'UPDATE', 'SET', 'DELETE', 'CREATE',
+  'ALTER', 'TABLE', 'INDEX', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'ON', 'GROUP', 'ORDER',
+  'BY', 'LIMIT', 'VALUES', 'RETURNING',
+]);
+
+const HASH_COMMENT_LANGS = new Set(['sh', 'bash', 'zsh', 'shell', 'py', 'python', 'yaml', 'yml', 'toml', 'rb', 'ruby']);
+
+function highlightEscapedCode(escapedCode, lang) {
+  const cleanLang = String(lang || '').trim().toLowerCase();
+  if (cleanLang === 'diff' || cleanLang === 'patch') {
+    return escapedCode
+      .split('\n')
+      .map((line) => {
+        if (line.startsWith('@@')) return `<span class="tok-hunk">${line}</span>`;
+        if (line.startsWith('+') && !line.startsWith('+++')) return `<span class="tok-add">${line}</span>`;
+        if (line.startsWith('-') && !line.startsWith('---')) return `<span class="tok-del">${line}</span>`;
+        return line;
+      })
+      .join('\n');
+  }
+
+  const allowHash = HASH_COMMENT_LANGS.has(cleanLang);
+  const tokenRe =
+    /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*)|(&quot;(?:\\.|(?!&quot;)[^\n])*?&quot;|&#39;(?:\\.|(?!&#39;)[^\n])*?&#39;|`(?:\\.|[^`\\])*?`)|(&(?:amp|lt|gt|quot|#39);)|(@[A-Za-z_][A-Za-z0-9_]*)|\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
+
+  return escapedCode.replace(tokenRe, (full, comment, strLit, entity, annot, num, ident) => {
+    if (comment) {
+      if (comment.startsWith('#') && !allowHash) return full;
+      return `<span class="tok-com">${comment}</span>`;
+    }
+    if (strLit) return `<span class="tok-str">${strLit}</span>`;
+    if (entity) return entity;
+    if (annot) return `<span class="tok-type">${annot}</span>`;
+    if (num) return `<span class="tok-num">${num}</span>`;
+    if (ident) {
+      if (CODE_KEYWORDS.has(ident)) return `<span class="tok-kw">${ident}</span>`;
+      if (ident.length >= 2 && /^[A-Z]/.test(ident) && /[a-z]/.test(ident)) {
+        return `<span class="tok-type">${ident}</span>`;
+      }
+      return ident;
+    }
+    return full;
+  });
+}
+
 function buildCodeBlockHtml(lang, bodyLines) {
   const cleanLang = (lang || 'code').trim().slice(0, 24) || 'code';
   const cleanBody = bodyLines.join('\n').replace(/^\n+|\n+$/g, '');
+  const lineCount = cleanBody ? cleanBody.split('\n').length : 0;
+  const highlighted = highlightEscapedCode(cleanBody, cleanLang);
   return `
       <div class="md-code-block">
         <div class="md-code-head">
-          <span class="md-code-lang">${cleanLang}</span>
+          <span class="md-code-head-left">
+            <span class="md-code-lang">${cleanLang}</span>
+            ${lineCount >= 6 ? `<span class="md-code-lines">${lineCount} lines</span>` : ''}
+          </span>
           <button type="button" class="md-copy-btn" data-copy-code="1" aria-label="Copy code">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
             <span class="copy-label">Copy</span>
           </button>
         </div>
-        <pre class="md-pre"><code>${cleanBody}</code></pre>
+        <pre class="md-pre"><code>${highlighted}</code></pre>
       </div>`;
 }
+
+function splitMarkdownTableRow(line) {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+const MD_TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
 function renderMarkdown(rawText, opts = {}) {
   if (!rawText) return '';
   // Step 1: Escape EVERY HTML character before applying any formatting
   const safe = esc(String(rawText).replace(/\r\n?/g, '\n'));
 
-  // Step 2: Line-by-line parser with resilient fenced code block state machine
-  // (Resets open fences cleanly on <truncated N bytes> so later blocks never invert!)
+  // Step 2: Line-by-line parser with resilient fenced code block state machine + GFM tables
   const lines = safe.split('\n');
   const out = [];
   let inFence = false;
@@ -480,6 +570,7 @@ function renderMarkdown(rawText, opts = {}) {
   let listType = null; // 'ul' | 'ol'
   let listItems = [];
   let paraLines = [];
+  let quoteLines = [];
 
   const TRUNCATED_RE = /&lt;truncated\s+\d+\s+bytes&gt;/i;
 
@@ -499,6 +590,13 @@ function renderMarkdown(rawText, opts = {}) {
     listType = null;
   };
 
+  const flushQuote = () => {
+    if (!quoteLines.length) return;
+    const html = quoteLines.map((q) => renderInlineMarkdown(q, opts)).join('<br>');
+    out.push(`<blockquote class="md-quote">${html}</blockquote>`);
+    quoteLines = [];
+  };
+
   const flushFence = () => {
     if (!inFence) return;
     out.push(buildCodeBlockHtml(fenceLang, fenceLines));
@@ -507,7 +605,8 @@ function renderMarkdown(rawText, opts = {}) {
     fenceLines = [];
   };
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
     const trimmed = line.trim();
 
     if (inFence) {
@@ -537,6 +636,7 @@ function renderMarkdown(rawText, opts = {}) {
     if (inlineFence) {
       flushPara();
       flushList();
+      flushQuote();
       out.push(buildCodeBlockHtml(inlineFence[1], [inlineFence[2]]));
       continue;
     }
@@ -546,6 +646,7 @@ function renderMarkdown(rawText, opts = {}) {
     if (openFence) {
       flushPara();
       flushList();
+      flushQuote();
       inFence = true;
       fenceLang = openFence[1] || 'code';
       fenceLines = [];
@@ -555,12 +656,14 @@ function renderMarkdown(rawText, opts = {}) {
     if (!trimmed) {
       flushPara();
       flushList();
+      flushQuote();
       continue;
     }
 
     if (TRUNCATED_RE.test(trimmed) && trimmed.replace(TRUNCATED_RE, '').trim() === '') {
       flushPara();
       flushList();
+      flushQuote();
       out.push(`<p class="md-truncated">${trimmed}</p>`);
       continue;
     }
@@ -568,7 +671,45 @@ function renderMarkdown(rawText, opts = {}) {
     if (/^([-*_]){3,}$/.test(trimmed)) {
       flushPara();
       flushList();
+      flushQuote();
       out.push('<hr class="md-hr">');
+      continue;
+    }
+
+    // GFM pipe table
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      lines[i + 1].includes('-') &&
+      MD_TABLE_SEP_RE.test(lines[i + 1])
+    ) {
+      flushPara();
+      flushList();
+      flushQuote();
+      const headers = splitMarkdownTableRow(trimmed);
+      const bodyRows = [];
+      i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        bodyRows.push(splitMarkdownTableRow(lines[i]));
+        i += 1;
+      }
+      i -= 1;
+      const colCount = Math.max(headers.length, ...bodyRows.map((r) => r.length), 1);
+      const thead = headers
+        .concat(Array(Math.max(0, colCount - headers.length)).fill(''))
+        .map((c) => `<th>${renderInlineMarkdown(c, opts)}</th>`)
+        .join('');
+      const tbody = bodyRows
+        .map((r) => {
+          const cells = r
+            .concat(Array(Math.max(0, colCount - r.length)).fill(''))
+            .slice(0, colCount)
+            .map((c) => `<td>${renderInlineMarkdown(c, opts)}</td>`)
+            .join('');
+          return `<tr>${cells}</tr>`;
+        })
+        .join('');
+      out.push(`<div class="md-table-wrap"><table class="md-table"><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table></div>`);
       continue;
     }
 
@@ -576,6 +717,7 @@ function renderMarkdown(rawText, opts = {}) {
     if (headingMatch) {
       flushPara();
       flushList();
+      flushQuote();
       const level = Math.min(4, headingMatch[1].length);
       const tagLevel = level + 1 > 4 ? 4 : level + 1;
       out.push(`<h${tagLevel} class="md-h${level}">${renderInlineMarkdown(headingMatch[2], opts)}</h${tagLevel}>`);
@@ -585,6 +727,7 @@ function renderMarkdown(rawText, opts = {}) {
     const olMatch = line.match(/^\s*\d+\.\s+(.+)$/);
     if (olMatch) {
       flushPara();
+      flushQuote();
       if (listType && listType !== 'ol') flushList();
       listType = 'ol';
       listItems.push(olMatch[1]);
@@ -594,6 +737,7 @@ function renderMarkdown(rawText, opts = {}) {
     const ulMatch = line.match(/^\s*[-*•]\s+(.+)$/);
     if (ulMatch) {
       flushPara();
+      flushQuote();
       if (listType && listType !== 'ul') flushList();
       listType = 'ul';
       listItems.push(ulMatch[1]);
@@ -604,17 +748,19 @@ function renderMarkdown(rawText, opts = {}) {
     if (quoteMatch) {
       flushPara();
       flushList();
-      out.push(`<blockquote class="md-quote">${renderInlineMarkdown(quoteMatch[1], opts)}</blockquote>`);
+      quoteLines.push(quoteMatch[1]);
       continue;
     }
 
     flushList();
+    flushQuote();
     paraLines.push(line);
   }
 
   flushFence();
   flushPara();
   flushList();
+  flushQuote();
 
   return out.join('');
 }
@@ -1637,11 +1783,16 @@ function startNewChat({ project = null, focus = false } = {}) {
   stopChatLivePoll();
   state.openSessionId = null;
   state.openSessionDetail = null;
+  state.sessionPagination = { totalEvents: 0, oldestIndex: 0, hasMore: false, loadingOlder: false };
+  state.sessionForceBottom = false;
+  state.sessionVirtualBlocks = [];
+  state.sessionHeightCache.clear();
   state.activeContinuationId = null;
   state.optimisticTurns = [];
   state.chatParentProject = null;
   state.draftProject = project || null;
   $('detail-continuation-banner').hidden = true;
+  if ($('chat-swarm-banner')) $('chat-swarm-banner').hidden = true;
   $('btn-session-bottom').hidden = true;
 
   closeSidebar();
@@ -1692,6 +1843,8 @@ function renderTopbar() {
   const titleEl = $('topbar-title');
   const subEl = $('topbar-subtitle');
   const newChatBtn = $('btn-new-chat');
+  const swarmQuickBtn = $('btn-chat-swarm');
+  const swarmQuickDot = $('topbar-swarm-dot');
   const overflowBtn = $('btn-chat-overflow');
   const refreshBtn = $('btn-topbar-refresh');
   const alertsReadBtn = $('btn-alerts-read');
@@ -1704,6 +1857,11 @@ function renderTopbar() {
   titleWrap.hidden = true;
   subEl.hidden = true;
   newChatBtn.hidden = true;
+  if (swarmQuickBtn) {
+    swarmQuickBtn.hidden = true;
+    swarmQuickBtn.classList.remove('is-active');
+  }
+  if (swarmQuickDot) swarmQuickDot.hidden = true;
   overflowBtn.hidden = true;
   refreshBtn.hidden = true;
   alertsReadBtn.hidden = true;
@@ -1713,12 +1871,22 @@ function renderTopbar() {
     newChatBtn.hidden = false;
     if (state.openSessionId) {
       overflowBtn.hidden = false;
+      const attachedSwarm = findAttachedSwarm(state.openSessionDetail);
+      if (attachedSwarm && swarmQuickBtn) {
+        const isActive = attachedSwarm.active;
+        swarmQuickBtn.hidden = false;
+        swarmQuickBtn.classList.toggle('is-active', isActive);
+        if (swarmQuickDot) swarmQuickDot.hidden = !isActive;
+        // Keep topbar-right <= 2 icons on mobile so the centered model/effort pill never collides
+        newChatBtn.hidden = true;
+      }
       if (state.chatParentProject) {
         hamburger.hidden = true;
         backBtn.hidden = false;
         backLabel.textContent = state.chatParentProject.name;
       }
     }
+    renderChatSwarmBanner();
   } else if (view === 'project') {
     titleWrap.hidden = false;
     titleEl.textContent = state.openProject?.name || 'Project';
@@ -2448,6 +2616,94 @@ function renderProjectSessions(list) {
 }
 
 /* ==================== CHAT TRANSCRIPT & SESSION CONTROLLER ==================== */
+const VLIST_THRESHOLD = 48;
+const VLIST_WINDOW_SIZE = 34;
+const VLIST_OVERSCAN = 10;
+const VLIST_EST_TURN_HEIGHT = 136;
+let transcriptScrollRaf = 0;
+
+function eventDedupKey(ev) {
+  return `${ev?.conversationId || ''}|${ev?.stepIndex ?? ''}|${ev?.role || ''}|${ev?.timestamp || ''}|${String(ev?.text || '').slice(0, 64)}`;
+}
+
+function findAttachedSwarm(detail) {
+  if (!detail) return null;
+  const rawSw = detail.swarm;
+  if (rawSw && rawSw.id) {
+    const workers = Array.isArray(rawSw.members) ? rawSw.members : Array.isArray(rawSw.workers) ? rawSw.workers : [];
+    const activeCount = Number(rawSw.activeCount ?? workers.filter((w) => String(w.state || '').toLowerCase() === 'working').length) || 0;
+    const memberCount = Number(rawSw.memberCount ?? workers.length) || 0;
+    const messageCount = Number(rawSw.messageCount ?? rawSw.lastSeq ?? 0) || 0;
+    const active = String(rawSw.status || '').toLowerCase() === 'active' || activeCount > 0;
+    return {
+      id: rawSw.id,
+      title: rawSw.title || 'Active Swarm',
+      active,
+      activeCount,
+      memberCount,
+      messageCount,
+    };
+  }
+  const swId = findAttachedSwarmId(detail);
+  if (!swId) return null;
+  const match = state.swarms.find((sw) => sw.id === swId);
+  if (!match) {
+    return {
+      id: swId,
+      title: detail.title || 'Active Swarm',
+      active: Boolean(detail.running),
+      activeCount: detail.running ? 1 : 0,
+      memberCount: 0,
+      messageCount: 0,
+    };
+  }
+  const workers = Array.isArray(match.workers) ? match.workers : [];
+  const activeCount = Number(match.activeCount ?? workers.filter((w) => w.working).length) || 0;
+  const memberCount = Number(match.memberCount ?? workers.length) || 0;
+  const messageCount = Number(match.messageCount ?? match.messages?.length ?? 0) || 0;
+  return {
+    id: match.id,
+    title: match.title || 'Active Swarm',
+    active: Boolean(match.active || activeCount > 0),
+    activeCount,
+    memberCount,
+    messageCount,
+  };
+}
+
+function renderChatSwarmBanner() {
+  const banner = $('chat-swarm-banner');
+  if (!banner) return;
+  const sw = state.openSessionId ? findAttachedSwarm(state.openSessionDetail) : null;
+  if (!sw) {
+    banner.hidden = true;
+    banner.dataset.swarmId = '';
+    return;
+  }
+  banner.hidden = false;
+  banner.dataset.swarmId = sw.id;
+  banner.classList.toggle('is-active', sw.active);
+  const dotEl = $('chat-swarm-dot');
+  if (dotEl) {
+    dotEl.className = `status-dot ${sw.active ? 'dot-live' : 'dot-idle'}`;
+  }
+  const titleEl = $('chat-swarm-title');
+  if (titleEl) titleEl.textContent = sw.title || 'Active Swarm';
+  const metaParts = [];
+  if (sw.activeCount > 0) {
+    metaParts.push(sw.memberCount > 0 ? `${sw.activeCount}/${sw.memberCount} working` : `${sw.activeCount} working`);
+  } else if (sw.memberCount > 0) {
+    metaParts.push(`${sw.memberCount} workers`);
+  }
+  if (sw.messageCount > 0) {
+    metaParts.push(`${sw.messageCount} posts`);
+  }
+  const metaEl = $('chat-swarm-meta');
+  if (metaEl) {
+    metaEl.textContent = metaParts.join(' · ') || (sw.active ? 'Live swarm board' : 'Open swarm board');
+  }
+}
+
 async function openChatSession(sessionId, { fromProject = null } = {}) {
   if (!sessionId) return;
   stopChatLivePoll();
@@ -2457,9 +2713,15 @@ async function openChatSession(sessionId, { fromProject = null } = {}) {
   state.draftProject = null;
   state.activeContinuationId = null;
   state.optimisticTurns = [];
+  state.sessionPagination = { totalEvents: 0, oldestIndex: 0, hasMore: false, loadingOlder: false };
+  state.sessionForceBottom = true;
+  state.sessionVirtualBlocks = [];
+  state.sessionVirtualWindow = { start: 0, end: 0 };
+  state.sessionHeightCache.clear();
   renderFingerprints.delete('session-transcript');
 
   $('detail-continuation-banner').hidden = true;
+  if ($('chat-swarm-banner')) $('chat-swarm-banner').hidden = true;
   $('btn-session-bottom').hidden = true;
 
   setActiveView('chat');
@@ -2471,6 +2733,7 @@ async function openChatSession(sessionId, { fromProject = null } = {}) {
     state.openProjectSessions.find((s) => s.id === sessionId);
   if (cached) {
     state.openSessionDetail = cached;
+    renderChatSwarmBanner();
   }
 
   $('session-transcript').innerHTML = renderSkeletonRows(4);
@@ -2480,7 +2743,7 @@ async function openChatSession(sessionId, { fromProject = null } = {}) {
 async function loadSessionDetail(sessionId, { silent = false, skipEtag = false } = {}) {
   try {
     const raw = await apiFetch(
-      `/api/v1/sessions/${encodeURIComponent(sessionId)}?maxEvents=200`,
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}?maxEvents=40`,
       { skipEtag }
     );
     if (state.openSessionId !== sessionId) return;
@@ -2491,6 +2754,8 @@ async function loadSessionDetail(sessionId, { silent = false, skipEtag = false }
       status: 'idle',
       events: [],
     };
+    detail.swarm = raw?.swarm || null;
+    if (raw?.swarm?.id) detail.swarmId = raw.swarm.id;
 
     let events = Array.isArray(raw?.events)
       ? [...raw.events]
@@ -2501,6 +2766,29 @@ async function loadSessionDetail(sessionId, { silent = false, skipEtag = false }
           : Array.isArray(detail.events)
             ? [...detail.events]
             : [];
+
+    let totalEvents = Number(raw?.totalEvents ?? events.length) || events.length;
+    let oldestIndex = Number(raw?.oldestIndex ?? 0) || 0;
+    let hasMore = Boolean(raw?.hasMore);
+
+    // Preserve already-paginated older events during background silent refreshes
+    const prevDetail = state.openSessionDetail;
+    const prevPag = state.sessionPagination;
+    if (
+      silent &&
+      prevDetail &&
+      prevDetail.id === sessionId &&
+      Array.isArray(prevDetail.events) &&
+      prevDetail.events.length > 0 &&
+      prevPag.oldestIndex < oldestIndex
+    ) {
+      const freshKeys = new Set(events.map(eventDedupKey));
+      const prefixCount = Math.max(0, Math.min(prevDetail.events.length, oldestIndex - prevPag.oldestIndex));
+      const preserved = prevDetail.events.slice(0, prefixCount).filter((e) => !freshKeys.has(eventDedupKey(e)));
+      events = [...preserved, ...events];
+      oldestIndex = prevPag.oldestIndex;
+      hasMore = prevPag.hasMore;
+    }
 
     // Respect backend-returned activeConversationId for continuous follow-up threads
     if (raw?.activeConversationId && raw.activeConversationId !== sessionId) {
@@ -2515,7 +2803,7 @@ async function loadSessionDetail(sessionId, { silent = false, skipEtag = false }
     if (contId && contId !== sessionId && !alreadyMerged) {
       try {
         const contRaw = await apiFetch(
-          `/api/v1/sessions/${encodeURIComponent(contId)}?maxEvents=60`,
+          `/api/v1/sessions/${encodeURIComponent(contId)}?maxEvents=40`,
           { skipEtag: true }
         );
         const contEvents = Array.isArray(contRaw?.events) ? contRaw.events : [];
@@ -2552,11 +2840,69 @@ async function loadSessionDetail(sessionId, { silent = false, skipEtag = false }
     detail.events = events;
     detail.outbox = outbox;
     state.openSessionDetail = detail;
-    renderSessionTranscript(events, outbox);
+    state.sessionPagination = {
+      totalEvents,
+      oldestIndex,
+      hasMore,
+      loadingOlder: false,
+    };
+
+    const forceBottom = state.sessionForceBottom;
+    state.sessionForceBottom = false;
+    renderSessionTranscript(events, outbox, { forceBottom });
     renderTopbar();
   } catch (err) {
     if (!silent) {
       $('session-transcript').innerHTML = `<div class="callout callout-error">${esc(err.message || 'Could not load chat history.')}</div>`;
+    }
+  }
+}
+
+async function loadOlderSessionEvents() {
+  const sessionId = state.openSessionId;
+  const detail = state.openSessionDetail;
+  const pag = state.sessionPagination;
+  if (!sessionId || !detail || pag.loadingOlder || !pag.hasMore || pag.oldestIndex <= 0) return;
+
+  const container = $('session-transcript');
+  const prevScrollHeight = container ? container.scrollHeight : 0;
+  const prevScrollTop = container ? container.scrollTop : 0;
+  const cursor = pag.oldestIndex;
+
+  state.sessionPagination = { ...pag, loadingOlder: true };
+  renderSessionTranscript(detail.events || [], detail.outbox || [], { preserveScroll: true });
+
+  try {
+    const raw = await apiFetch(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}?maxEvents=40&before=${encodeURIComponent(cursor)}`,
+      { skipEtag: true }
+    );
+    if (state.openSessionId !== sessionId) return;
+
+    const olderEvents = Array.isArray(raw?.events) ? raw.events : [];
+    const currentEvents = Array.isArray(state.openSessionDetail?.events) ? state.openSessionDetail.events : [];
+    const existingKeys = new Set(currentEvents.map(eventDedupKey));
+    const freshOlder = olderEvents.filter((ev) => !existingKeys.has(eventDedupKey(ev)));
+    const nextEvents = [...freshOlder, ...currentEvents];
+    const nextOldest = Math.min(cursor, Number(raw?.oldestIndex ?? 0) || 0);
+
+    state.openSessionDetail.events = nextEvents;
+    state.sessionPagination = {
+      totalEvents: Math.max(pag.totalEvents, Number(raw?.totalEvents ?? nextEvents.length) || nextEvents.length),
+      oldestIndex: nextOldest,
+      hasMore: Boolean(raw?.hasMore) && nextOldest > 0 && freshOlder.length > 0,
+      loadingOlder: false,
+    };
+
+    renderSessionTranscript(nextEvents, state.openSessionDetail.outbox || [], {
+      preserveScroll: true,
+      anchorPrevHeight: prevScrollHeight,
+      anchorPrevTop: prevScrollTop,
+    });
+  } catch {
+    state.sessionPagination = { ...state.sessionPagination, loadingOlder: false };
+    if (state.openSessionId === sessionId) {
+      renderSessionTranscript(detail.events || [], detail.outbox || [], { preserveScroll: true });
     }
   }
 }
@@ -2575,10 +2921,19 @@ function renderQuietDisclosure({ thinking = '', toolCalls = [] }) {
   const items = Array.isArray(toolCalls) ? toolCalls.map(normalizeToolEntry) : [];
   if (!cleanThinking && items.length === 0) return '';
 
+  const hasErr = items.some((t) => t.status === 'error' || t.status === 'failed');
   const labelParts = [];
   if (cleanThinking) labelParts.push(items.length > 0 ? 'Thought' : 'Thought process');
   if (items.length > 0) labelParts.push(`Used ${items.length} tool${items.length === 1 ? '' : 's'}`);
   const summaryLabel = labelParts.join(' · ');
+
+  const uniqueNames = [...new Set(items.map((t) => t.name).filter(Boolean))];
+  const previewText =
+    uniqueNames.length === 0
+      ? ''
+      : uniqueNames.length <= 2
+        ? uniqueNames.join(', ')
+        : `${uniqueNames.slice(0, 2).join(', ')} +${uniqueNames.length - 2}`;
 
   const thoughtHtml = cleanThinking
     ? `<div class="tool-thought-text">${esc(cleanThinking.slice(0, 1600))}</div>`
@@ -2591,7 +2946,10 @@ function renderQuietDisclosure({ thinking = '', toolCalls = [] }) {
             const isErr = t.status === 'error' || t.status === 'failed';
             return `
               <div class="tool-row">
-                <span class="tool-row-main"><span class="tool-row-name mono">${esc(t.name)}</span>${t.summary ? ` — ${esc(String(t.summary).slice(0, 76))}` : ''}</span>
+                <span class="tool-row-left">
+                  <span class="tool-row-dot${isErr ? ' is-err' : ''}" aria-hidden="true"></span>
+                  <span class="tool-row-main"><span class="tool-row-name mono">${esc(t.name)}</span>${t.summary ? ` — ${esc(String(t.summary).slice(0, 96))}` : ''}</span>
+                </span>
                 <span class="tool-row-status mono${isErr ? ' is-err' : ''}">${esc(t.status)}</span>
               </div>`;
           })
@@ -2600,9 +2958,14 @@ function renderQuietDisclosure({ thinking = '', toolCalls = [] }) {
     : '';
 
   return `
-    <details class="tool-disclosure">
+    <details class="tool-disclosure${hasErr ? ' has-error' : ''}">
       <summary>
-        <span>${esc(summaryLabel)}</span>
+        <span class="tool-pill-dot" aria-hidden="true"></span>
+        <span class="tool-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        </span>
+        <span class="tool-pill-label">${esc(summaryLabel)}</span>
+        ${previewText ? `<span class="tool-pill-preview">${esc(previewText)}</span>` : ''}
         <span class="tool-disclosure-caret" aria-hidden="true">›</span>
       </summary>
       <div class="tool-disclosure-body">
@@ -2612,9 +2975,170 @@ function renderQuietDisclosure({ thinking = '', toolCalls = [] }) {
     </details>`;
 }
 
-function renderSessionTranscript(events, outbox = []) {
+function renderSingleTurnHtml(m, idx) {
+  if (m._standaloneTools) {
+    return `<div class="chat-turn" data-vidx="${idx}">${renderQuietDisclosure({ toolCalls: m._standaloneTools })}</div>`;
+  }
+
+  const role = String(m.role || m.type || m.kind || 'assistant').toLowerCase();
+  const text = m.text || m.content || m.message || m.body || '';
+  const time = formatRelativeTime(m.timestamp || m.time || m.createdAt);
+
+  if (role === 'error' || m.isError || String(m.status || '').toUpperCase() === 'ERROR') {
+    return `<div class="chat-turn" data-vidx="${idx}"><div class="chat-error">${renderMarkdown(text || m.error || 'Unknown error')}</div></div>`;
+  }
+
+  if (role === 'system') {
+    return `<div class="chat-turn" data-vidx="${idx}"><div class="chat-system-note">${esc(text)}</div></div>`;
+  }
+
+  const isUser = role === 'user' || role === 'human' || role === 'user_input';
+  if (isUser) {
+    const meta = [m.caption, time].filter(Boolean).join(' · ');
+    return `
+      <div class="chat-turn chat-user" data-vidx="${idx}">
+        <div class="chat-user-bubble">${renderMarkdown(text)}</div>
+        ${meta ? `<div class="chat-user-meta mono">${esc(meta)}</div>` : ''}
+      </div>`;
+  }
+
+  const disclosureHtml = renderQuietDisclosure({
+    thinking: m.thinking || '',
+    toolCalls: m._mergedTools || [],
+  });
+
+  const copyId = `msg_${idx}`;
+  if (text) assistantRawTexts.set(copyId, String(text));
+
+  const modelBadge = m.model ? shortModelLabel(m.model) : '';
+  const footerHtml = text
+    ? `<div class="chat-assistant-foot">
+        <button type="button" class="msg-copy-btn" data-copy-msg="${copyId}" aria-label="Copy response">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          <span class="copy-label">Copy</span>
+        </button>
+        ${modelBadge ? `<span class="msg-model-pill mono">${esc(modelBadge)}</span>` : ''}
+        ${time ? `<span class="msg-meta-time mono">${esc(time)}</span>` : ''}
+      </div>`
+    : '';
+
+  return `
+    <div class="chat-turn chat-assistant" data-vidx="${idx}">
+      ${disclosureHtml}
+      ${text ? `<div class="chat-assistant-body">${renderMarkdown(text)}</div>` : ''}
+      ${footerHtml}
+    </div>`;
+}
+
+function estimateBlockHeight(idx) {
+  return state.sessionHeightCache.get(idx) || VLIST_EST_TURN_HEIGHT;
+}
+
+function measureVisibleVirtualHeights(container) {
+  if (!container) return;
+  const nodes = container.querySelectorAll('.chat-turn[data-vidx]');
+  for (const node of nodes) {
+    const idx = Number(node.dataset.vidx);
+    if (!Number.isNaN(idx) && node.offsetHeight > 0) {
+      state.sessionHeightCache.set(idx, node.offsetHeight + 22);
+    }
+  }
+}
+
+function renderVirtualizedWindow(container, blocks, { start, end, force = false } = {}) {
+  const total = blocks.length;
+  const useVirtual = total > VLIST_THRESHOLD;
+  const s = useVirtual ? Math.max(0, Math.min(start, total)) : 0;
+  const e = useVirtual ? Math.max(s, Math.min(end, total)) : total;
+  state.sessionVirtualWindow = { start: s, end: e };
+
+  const pag = state.sessionPagination;
+  const loadMoreHtml =
+    (pag.hasMore || pag.loadingOlder) && s === 0
+      ? `<div class="transcript-load-more-wrap">
+          <button type="button" class="transcript-load-more" data-load-older-turns="1"${pag.loadingOlder ? ' disabled' : ''}>
+            ${pag.loadingOlder ? 'Loading earlier messages…' : `Load earlier messages (${pag.oldestIndex} older)`}
+          </button>
+        </div>`
+      : '';
+
+  let topPad = 0;
+  let bottomPad = 0;
+  if (useVirtual) {
+    for (let i = 0; i < s; i += 1) topPad += estimateBlockHeight(i);
+    for (let i = e; i < total; i += 1) bottomPad += estimateBlockHeight(i);
+  }
+
+  assistantRawTexts.clear();
+  const visibleHtml = [];
+  if (loadMoreHtml) visibleHtml.push(loadMoreHtml);
+  if (topPad > 0) visibleHtml.push(`<div class="vlist-spacer" style="height:${topPad}px" aria-hidden="true"></div>`);
+  for (let i = s; i < e; i += 1) {
+    visibleHtml.push(renderSingleTurnHtml(blocks[i], i));
+  }
+  if (bottomPad > 0) visibleHtml.push(`<div class="vlist-spacer" style="height:${bottomPad}px" aria-hidden="true"></div>`);
+
+  if ((Date.now() < state.awaitingReplyUntil || state.openSessionDetail?.running) && e >= total) {
+    visibleHtml.push(`
+      <div class="working-indicator">
+        <div class="working-row">
+          <span class="working-dot" aria-hidden="true"></span>
+          <span>Antigravity is working…</span>
+        </div>
+        ${state.activeContinuationId ? '<div class="working-sub">Continued via linked Antigravity turn</div>' : ''}
+      </div>`);
+  }
+
+  const html = visibleHtml.join('');
+  if (force) renderFingerprints.delete('session-transcript');
+  const changed = setInnerHtmlIfChanged('session-transcript', container, html);
+  if (changed) {
+    measureVisibleVirtualHeights(container);
+  }
+  return changed;
+}
+
+function updateVirtualWindowOnScroll(container) {
+  const blocks = state.sessionVirtualBlocks;
+  if (!container || blocks.length <= VLIST_THRESHOLD) return;
+  const scrollTop = container.scrollTop;
+  const viewHeight = container.clientHeight || 640;
+
+  let acc = 0;
+  let firstVisible = 0;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const h = estimateBlockHeight(i);
+    if (acc + h >= scrollTop) {
+      firstVisible = i;
+      break;
+    }
+    acc += h;
+  }
+
+  let lastVisible = firstVisible;
+  let span = 0;
+  while (lastVisible < blocks.length && span < viewHeight + 320) {
+    span += estimateBlockHeight(lastVisible);
+    lastVisible += 1;
+  }
+
+  const cur = state.sessionVirtualWindow;
+  const nearTopEdge = firstVisible < cur.start + 4 && cur.start > 0;
+  const nearBottomEdge = lastVisible > cur.end - 4 && cur.end < blocks.length;
+  if (!nearTopEdge && !nearBottomEdge) return;
+
+  const nextStart = Math.max(0, firstVisible - VLIST_OVERSCAN);
+  const nextEnd = Math.min(blocks.length, Math.max(lastVisible + VLIST_OVERSCAN, nextStart + VLIST_WINDOW_SIZE));
+  const savedTop = container.scrollTop;
+  renderVirtualizedWindow(container, blocks, { start: nextStart, end: nextEnd });
+  container.scrollTop = savedTop;
+}
+
+function renderSessionTranscript(events, outbox = [], { forceBottom = false, preserveScroll = false, anchorPrevHeight = 0, anchorPrevTop = 0 } = {}) {
   const container = $('session-transcript');
   if (!container) return;
+
+  renderChatSwarmBanner();
 
   const eventUserTexts = new Set(
     (Array.isArray(events) ? events : [])
@@ -2643,6 +3167,7 @@ function renderSessionTranscript(events, outbox = []) {
   }
 
   if (rawStream.length === 0) {
+    state.sessionVirtualBlocks = [];
     setInnerHtmlIfChanged(
       'session-transcript',
       container,
@@ -2651,11 +3176,11 @@ function renderSessionTranscript(events, outbox = []) {
         <div class="empty-sub">Send a message below or tap + for quick prompts.</div>
       </div>`
     );
+    updateScrollBottomBtn(container, $('btn-session-bottom'));
     return;
   }
 
   // Collapse consecutive standalone tool events into the immediately following assistant turn
-  // so every response has at most ONE ultra-calm muted disclosure line!
   const blocks = [];
   let pendingTools = [];
 
@@ -2690,79 +3215,44 @@ function renderSessionTranscript(events, outbox = []) {
     blocks.push({ _standaloneTools: pendingTools });
   }
 
-  const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 140;
-  assistantRawTexts.clear();
+  const wasNearBottom =
+    forceBottom ||
+    (!preserveScroll && container.scrollHeight - container.scrollTop - container.clientHeight < 140);
 
-  const htmlParts = blocks.map((m, idx) => {
-    if (m._standaloneTools) {
-      return renderQuietDisclosure({ toolCalls: m._standaloneTools });
-    }
+  state.sessionVirtualBlocks = blocks;
+  const total = blocks.length;
+  const initialStart = preserveScroll
+    ? 0
+    : Math.max(0, total - VLIST_WINDOW_SIZE);
+  const initialEnd = preserveScroll
+    ? Math.min(total, VLIST_WINDOW_SIZE + VLIST_OVERSCAN)
+    : total;
 
-    const role = String(m.role || m.type || m.kind || 'assistant').toLowerCase();
-    const text = m.text || m.content || m.message || m.body || '';
-    const time = formatRelativeTime(m.timestamp || m.time || m.createdAt);
-
-    if (role === 'error' || m.isError || String(m.status || '').toUpperCase() === 'ERROR') {
-      return `<div class="chat-error">${renderMarkdown(text || m.error || 'Unknown error')}</div>`;
-    }
-
-    if (role === 'system') {
-      return `<div class="chat-system-note">${esc(text)}</div>`;
-    }
-
-    const isUser = role === 'user' || role === 'human' || role === 'user_input';
-    if (isUser) {
-      const meta = [m.caption, time].filter(Boolean).join(' · ');
-      return `
-        <div class="chat-turn chat-user">
-          <div class="chat-user-bubble">${renderMarkdown(text)}</div>
-          ${meta ? `<div class="chat-user-meta mono">${esc(meta)}</div>` : ''}
-        </div>`;
-    }
-
-    const disclosureHtml = renderQuietDisclosure({
-      thinking: m.thinking || '',
-      toolCalls: m._mergedTools || [],
-    });
-
-    const copyId = `msg_${idx}`;
-    if (text) assistantRawTexts.set(copyId, String(text));
-
-    const footMeta = [m.model ? m.model.replace(/^gemini-?/i, '') : '', time].filter(Boolean).join(' · ');
-    const footerHtml = text
-      ? `<div class="chat-assistant-foot">
-          <button type="button" class="msg-copy-btn" data-copy-msg="${copyId}" aria-label="Copy response">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-            <span class="copy-label">Copy</span>
-          </button>
-          ${footMeta ? `<span class="msg-meta-time mono">${esc(footMeta)}</span>` : ''}
-        </div>`
-      : '';
-
-    return `
-      <div class="chat-turn chat-assistant">
-        ${disclosureHtml}
-        ${text ? `<div class="chat-assistant-body">${renderMarkdown(text)}</div>` : ''}
-        ${footerHtml}
-      </div>`;
+  const changed = renderVirtualizedWindow(container, blocks, {
+    start: initialStart,
+    end: initialEnd,
+    force: forceBottom,
   });
 
-  if (Date.now() < state.awaitingReplyUntil || state.openSessionDetail?.running) {
-    htmlParts.push(`
-      <div class="working-indicator">
-        <div class="working-row">
-          <span class="working-dot" aria-hidden="true"></span>
-          <span>Antigravity is working…</span>
-        </div>
-        ${state.activeContinuationId ? '<div class="working-sub">Continued via linked Antigravity turn</div>' : ''}
-      </div>`);
+  if (preserveScroll && anchorPrevHeight > 0) {
+    const delta = container.scrollHeight - anchorPrevHeight;
+    container.scrollTop = Math.max(0, anchorPrevTop + delta);
+    updateScrollBottomBtn(container, $('btn-session-bottom'));
+    return;
   }
 
-  const html = htmlParts.join('');
-  if (setInnerHtmlIfChanged('session-transcript', container, html)) {
-    if (wasNearBottom || container.scrollTop === 0) {
+  if (forceBottom || (changed && wasNearBottom)) {
+    const snapBottom = () => {
+      if (!state.openSessionId || !container) return;
       container.scrollTop = container.scrollHeight;
-    }
+      updateScrollBottomBtn(container, $('btn-session-bottom'));
+    };
+    snapBottom();
+    requestAnimationFrame(() => {
+      snapBottom();
+      requestAnimationFrame(snapBottom);
+    });
+  } else {
     updateScrollBottomBtn(container, $('btn-session-bottom'));
   }
 }
@@ -3895,6 +4385,17 @@ function bindEvents() {
     startNewChat({ focus: true });
   });
 
+  $('btn-chat-swarm')?.addEventListener('click', () => {
+    const sw = findAttachedSwarm(state.openSessionDetail);
+    if (sw?.id) openSwarmRoom(sw.id, { returnView: 'chat' });
+  });
+
+  $('chat-swarm-banner')?.addEventListener('click', () => {
+    const sw = findAttachedSwarm(state.openSessionDetail);
+    const id = sw?.id || $('chat-swarm-banner')?.dataset?.swarmId;
+    if (id) openSwarmRoom(id, { returnView: 'chat' });
+  });
+
   $('btn-chat-overflow')?.addEventListener('click', openSessionOverflowMenu);
 
   $('btn-topbar-refresh')?.addEventListener('click', () => {
@@ -4043,13 +4544,44 @@ function bindEvents() {
     }
   });
 
-  // Transcript scroll & floating scroll-to-bottom pill
-  $('session-transcript')?.addEventListener('scroll', (e) => {
-    updateScrollBottomBtn(e.target, $('btn-session-bottom'));
+  // Transcript scroll: virtualized windowing, upward infinite scroll, & floating scroll-to-bottom pill
+  $('session-transcript')?.addEventListener(
+    'scroll',
+    (e) => {
+      const el = e.target;
+      updateScrollBottomBtn(el, $('btn-session-bottom'));
+      if (transcriptScrollRaf) return;
+      transcriptScrollRaf = requestAnimationFrame(() => {
+        transcriptScrollRaf = 0;
+        updateVirtualWindowOnScroll(el);
+        if (
+          el.scrollTop < 260 &&
+          state.sessionPagination.hasMore &&
+          !state.sessionPagination.loadingOlder
+        ) {
+          loadOlderSessionEvents();
+        }
+      });
+    },
+    { passive: true }
+  );
+  $('session-transcript')?.addEventListener('click', (e) => {
+    const loadMoreBtn = e.target.closest('[data-load-older-turns]');
+    if (loadMoreBtn) {
+      loadOlderSessionEvents();
+    }
   });
   $('btn-session-bottom')?.addEventListener('click', () => {
     const el = $('session-transcript');
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (!el) return;
+    if (state.sessionVirtualBlocks.length > VLIST_THRESHOLD) {
+      const total = state.sessionVirtualBlocks.length;
+      renderVirtualizedWindow(el, state.sessionVirtualBlocks, {
+        start: Math.max(0, total - VLIST_WINDOW_SIZE),
+        end: total,
+      });
+    }
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   });
 
   // Session Overflow Menu actions

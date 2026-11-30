@@ -971,8 +971,10 @@ export async function startBridgeServer(options = {}) {
       assertSafeId(sessionId, "sessionId");
 
       if (method === "GET") {
-        const maxEvents = Number(urlObj.searchParams.get("maxEvents")) || 120;
-        const result = await client.getSessionDetail(sessionId, { maxEvents });
+        const maxEvents = Number(urlObj.searchParams.get("maxEvents")) || 40;
+        const beforeRaw = urlObj.searchParams.get("before");
+        const before = beforeRaw !== null && beforeRaw !== "" ? Number(beforeRaw) : null;
+        const result = await client.getSessionDetail(sessionId, { maxEvents, before });
         if (result.ok) {
           return sendJsonArtifact(req, res, 200, makeJsonArtifact(result));
         }

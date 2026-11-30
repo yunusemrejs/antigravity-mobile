@@ -1,6 +1,8 @@
 package io.github.yunusemrejs.antigravitymobile.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -68,19 +71,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.yunusemrejs.antigravitymobile.data.ModelCatalogEntry
 import io.github.yunusemrejs.antigravitymobile.data.OutboxEntry
 import io.github.yunusemrejs.antigravitymobile.data.ProjectInfo
 import io.github.yunusemrejs.antigravitymobile.data.SessionDetailResponse
+import io.github.yunusemrejs.antigravitymobile.data.Swarm
 import io.github.yunusemrejs.antigravitymobile.data.ToolCallSummary
 import io.github.yunusemrejs.antigravitymobile.data.TranscriptEvent
 import io.github.yunusemrejs.antigravitymobile.ui.components.AntigravityLogoMark
@@ -90,8 +97,11 @@ import io.github.yunusemrejs.antigravitymobile.ui.components.ComposerOptionsBott
 import io.github.yunusemrejs.antigravitymobile.ui.components.DEFAULT_ANTIGRAVITY_MODELS
 import io.github.yunusemrejs.antigravitymobile.ui.components.MarkdownText
 import io.github.yunusemrejs.antigravitymobile.ui.components.PulsingLiveDot
+import io.github.yunusemrejs.antigravitymobile.ui.components.formatRelativeTime
+import io.github.yunusemrejs.antigravitymobile.ui.components.shortModelName
 import io.github.yunusemrejs.antigravitymobile.ui.theme.LocalAntigravityStatusColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -124,14 +134,19 @@ private val EMPTY_CHAT_STARTERS = listOf(
     ),
 )
 
+@Immutable
+private data class KeyedTranscriptEvent(
+    val key: String,
+    val event: TranscriptEvent,
+)
+
 /**
  * ChatGPT Mobile-caliber Unified Chat Surface (`ChatScreen`):
  * - When `selectedSessionId == null`: serene Empty Chat welcome canvas with geometric Antigravity
- *   mark, `"What are we building?"`, and 4 subtle 2x2 starter cards.
- * - When `selectedSessionId != null`: editorial full-width transcript with right-aligned borderless
- *   user pill bubbles (`maxWidth = 82%`), edge-to-edge Markdown assistant prose + copyable code
- *   blocks, quiet 1-line `"Worked with N tools ›"` disclosure, subtle Copy button under assistant
- *   replies, centered floating scroll-to-bottom pill, and signature Floating Pill Composer.
+ *   mark, `"What are we building?"`, and 4 aligned 2x2 starter cards.
+ * - When `selectedSessionId != null`: bottom-anchored virtualized transcript (`reverseLayout = true`)
+ *   with upward cursor pagination, 1-tap Pinned Swarm Banner + top-bar Swarm shortcut, syntax-highlighted
+ *   code blocks, GFM Markdown tables, interactive tool/thinking pill chips, and Floating Pill Composer.
  */
 @Composable
 fun ChatScreen(
@@ -147,6 +162,7 @@ fun ChatScreen(
     hasRunningActivity: Boolean,
     hasUnreadAlerts: Boolean,
     isLoading: Boolean,
+    isLoadingOlderEvents: Boolean = false,
     isSendingPrompt: Boolean,
     onOpenMenu: () -> Unit,
     onBackToProject: () -> Unit,
@@ -155,6 +171,7 @@ fun ChatScreen(
     onSelectComposerProject: (ProjectInfo?) -> Unit,
     onNewChat: () -> Unit,
     onRefreshSession: () -> Unit,
+    onLoadOlderMessages: () -> Unit = {},
     onStartNewSession: (prompt: String, model: String, project: ProjectInfo?) -> Unit,
     onSendFollowUp: (prompt: String, model: String) -> Unit,
     onTogglePin: (Boolean) -> Unit,
@@ -168,6 +185,7 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
 ) {
     val session = detail?.session
+    val attachedSwarm = detail?.swarm
     val statusColors = LocalAntigravityStatusColors.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -183,28 +201,65 @@ fun ChatScreen(
     val mergedEvents = remember(detail?.events, optimisticMessages) {
         (detail?.events.orEmpty()) + optimisticMessages
     }
+    val reversedKeyedEvents = remember(mergedEvents) {
+        val seen = HashMap<String, Int>(mergedEvents.size)
+        mergedEvents.asReversed().map { ev ->
+            val base = "${ev.conversationId.orEmpty()}-${ev.stepIndex}-${ev.role}-${ev.timestamp.orEmpty()}-${ev.text.hashCode()}"
+            val occurrence = (seen[base] ?: 0) + 1
+            seen[base] = occurrence
+            val uniqueKey = if (occurrence == 1) base else "$base#$occurrence"
+            KeyedTranscriptEvent(key = uniqueKey, event = ev)
+        }
+    }
     val pendingOutbox = remember(detail?.outbox, mergedEvents) {
         val seenTexts = mergedEvents.map { it.text.trim() }.toSet()
         detail?.outbox.orEmpty().filter { !it.delivered && !seenTexts.contains(it.text.trim()) }
     }
+    val reversedOutbox = remember(pendingOutbox) { pendingOutbox.asReversed() }
     val isLiveWorking = isExistingChat && (
         isSendingPrompt ||
             detail?.activeStatus.equals("running", ignoreCase = true) ||
             session?.status.equals("running", ignoreCase = true)
         )
-    val totalItems = mergedEvents.size + pendingOutbox.size + if (isLiveWorking) 1 else 0
+    val hasMoreOlder = detail?.hasMore == true
+    val totalItems = reversedKeyedEvents.size + reversedOutbox.size + if (isLiveWorking) 1 else 0
 
-    val showScrollToBottom by remember(totalItems) {
+    // With reverseLayout = true, item index 0 is anchored at the bottom (latest message)
+    val showScrollToBottom by remember {
         derivedStateOf {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            totalItems > 3 && lastVisible < totalItems - 1
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 220
         }
     }
 
-    LaunchedEffect(selectedSessionId, totalItems) {
-        if (isExistingChat && totalItems > 0 && !showScrollToBottom) {
-            listState.scrollToItem((totalItems - 1).coerceAtLeast(0))
+    // Always snap cleanly to the newest message at the bottom when opening/switching a session
+    LaunchedEffect(selectedSessionId) {
+        if (selectedSessionId != null) {
+            listState.scrollToItem(0)
         }
+    }
+
+    // Keep pinned to newest message when a fresh turn arrives while user is already at the bottom
+    LaunchedEffect(totalItems) {
+        if (isExistingChat && totalItems > 0 && !showScrollToBottom && listState.firstVisibleItemIndex <= 1) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    // Upward virtualized infinite scroll: fetch older page when approaching top of transcript
+    LaunchedEffect(listState, selectedSessionId, hasMoreOlder, isLoadingOlderEvents) {
+        if (!isExistingChat || !hasMoreOlder) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisibleIdx = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val count = info.totalItemsCount
+            count > 0 && lastVisibleIdx >= count - 5
+        }
+            .distinctUntilChanged()
+            .collect { nearOlderEdge ->
+                if (nearOlderEdge && !isLoadingOlderEvents) {
+                    onLoadOlderMessages()
+                }
+            }
     }
 
     fun submitCurrentPrompt() {
@@ -232,9 +287,35 @@ fun ChatScreen(
                 onOpenMenu = onOpenMenu,
                 onBack = onBackToProject,
                 onOpenModelPicker = onOpenModelPicker,
-                onNewChat = onNewChat,
+                onNewChat = if (isExistingChat) null else onNewChat,
                 extraActions = {
                     if (isExistingChat && session != null) {
+                        if (attachedSwarm != null) {
+                            val swarmActive = attachedSwarm.status.equals("active", ignoreCase = true) ||
+                                attachedSwarm.activeCount > 0
+                            IconButton(
+                                onClick = { onOpenAttachedSwarm(attachedSwarm.id) },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Hub,
+                                        contentDescription = "Open Swarm",
+                                        tint = if (swarmActive) statusColors.running else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    if (swarmActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(statusColors.running),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (!session.workspacePath.isNullOrBlank()) {
                             IconButton(
                                 onClick = onOpenWorkspaceDiff,
@@ -281,7 +362,7 @@ fun ChatScreen(
                                         onRefreshSession()
                                     },
                                 )
-                                val attachedSwarmId = detail?.swarm?.id
+                                val attachedSwarmId = attachedSwarm?.id
                                 if (!attachedSwarmId.isNullOrBlank()) {
                                     DropdownMenuItem(
                                         text = { Text("Open attached Swarm") },
@@ -364,6 +445,14 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding()),
         ) {
+            // 1-tap Pinned Live Swarm Strip whenever this session has an attached Swarm
+            if (isExistingChat && attachedSwarm != null) {
+                AttachedSwarmBanner(
+                    swarm = attachedSwarm,
+                    onOpen = { onOpenAttachedSwarm(attachedSwarm.id) },
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -409,38 +498,64 @@ fun ChatScreen(
                     else -> {
                         LazyColumn(
                             state = listState,
+                            reverseLayout = true,
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = 8.dp,
-                                bottom = 20.dp,
+                                top = 12.dp,
+                                bottom = 22.dp,
                             ),
                             verticalArrangement = Arrangement.spacedBy(20.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            // Subtle editorial context subtitle for active chat
-                            if (session != null) {
-                                item(key = "chat_context_caption") {
-                                    val contextMeta = buildList {
-                                        add(session.title.ifBlank { "Untitled chat" })
-                                        session.projectName?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                    }.joinToString(" · ")
-                                    Text(
-                                        text = contextMeta,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = 4.dp),
-                                    )
+                            // Bottom-most item (index 0): live working indicator
+                            if (isLiveWorking) {
+                                item(
+                                    key = "live_working_indicator",
+                                    contentType = "working",
+                                ) {
+                                    Surface(
+                                        color = statusColors.runningContainer.copy(alpha = 0.7f),
+                                        border = BorderStroke(1.dp, statusColors.running.copy(alpha = 0.28f)),
+                                        shape = RoundedCornerShape(999.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        ) {
+                                            PulsingLiveDot(
+                                                color = statusColors.running,
+                                                size = 8.dp,
+                                                pulsing = true,
+                                            )
+                                            Text(
+                                                text = "Antigravity is working…",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
-                            if (mergedEvents.isEmpty() && !isLiveWorking) {
-                                item(key = "empty_session_transcript") {
+                            // Pending queued outbox messages (newest at bottom)
+                            if (reversedOutbox.isNotEmpty()) {
+                                items(
+                                    items = reversedOutbox,
+                                    key = { "outbox_${it.id}" },
+                                    contentType = { "outbox" },
+                                ) { entry ->
+                                    QueuedOutboxBubble(entry = entry)
+                                }
+                            }
+
+                            // Virtualized transcript messages (newest at bottom, oldest at top)
+                            if (reversedKeyedEvents.isEmpty() && !isLiveWorking) {
+                                item(
+                                    key = "empty_session_transcript",
+                                    contentType = "empty",
+                                ) {
                                     Text(
                                         text = "No messages yet. Send a message below to continue this session.",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -453,62 +568,120 @@ fun ChatScreen(
                                 }
                             } else {
                                 items(
-                                    items = mergedEvents,
-                                    key = { "${it.stepIndex}-${it.role}-${it.timestamp.orEmpty()}" },
-                                ) { event ->
-                                    EditorialChatMessageRow(event = event)
+                                    items = reversedKeyedEvents,
+                                    key = { it.key },
+                                    contentType = { it.event.role.lowercase() },
+                                ) { keyed ->
+                                    EditorialChatMessageRow(
+                                        event = keyed.event,
+                                        availableModels = availableModels,
+                                    )
                                 }
                             }
 
-                            if (pendingOutbox.isNotEmpty()) {
-                                items(pendingOutbox, key = { "outbox_${it.id}" }) { entry ->
-                                    QueuedOutboxBubble(entry = entry)
-                                }
-                            }
-
-                            if (isLiveWorking) {
-                                item(key = "live_working_indicator") {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.padding(top = 4.dp),
+                            // Upward pagination loader / trigger pill at top of transcript
+                            if (hasMoreOlder || isLoadingOlderEvents) {
+                                item(
+                                    key = "older_messages_loader",
+                                    contentType = "loader",
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
                                     ) {
-                                        PulsingLiveDot(
-                                            color = statusColors.running,
-                                            size = 8.dp,
-                                            pulsing = true,
-                                        )
-                                        Text(
-                                            text = "Antigravity is working…",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                        Surface(
+                                            onClick = { if (!isLoadingOlderEvents) onLoadOlderMessages() },
+                                            color = statusColors.surfaceElevated,
+                                            border = BorderStroke(1.dp, statusColors.borderSubtle),
+                                            shape = RoundedCornerShape(999.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                            ) {
+                                                if (isLoadingOlderEvents) {
+                                                    CircularProgressIndicator(
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(13.dp),
+                                                    )
+                                                    Text(
+                                                        text = "Loading earlier messages…",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                } else {
+                                                    val remaining = detail?.oldestIndex ?: 0
+                                                    Text(
+                                                        text = if (remaining > 0) {
+                                                            "Load earlier messages ($remaining older)"
+                                                        } else {
+                                                            "Load earlier messages"
+                                                        },
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
+                                }
+                            }
+
+                            // Subtle top context header for active session
+                            if (session != null) {
+                                item(
+                                    key = "chat_context_caption",
+                                    contentType = "caption",
+                                ) {
+                                    val totalCount = detail?.totalEvents?.takeIf { it > 0 } ?: mergedEvents.size
+                                    val contextMeta = buildList {
+                                        add(session.title.ifBlank { "Untitled chat" })
+                                        session.projectName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                        if (totalCount > 0) add("$totalCount turns")
+                                    }.joinToString(" · ")
+                                    Text(
+                                        text = contextMeta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp, bottom = 4.dp),
+                                    )
                                 }
                             }
                         }
 
                         // Centered floating scroll-to-bottom pill right above composer
-                        if (showScrollToBottom) {
+                        AnimatedVisibility(
+                            visible = showScrollToBottom,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp),
+                        ) {
                             Surface(
                                 onClick = {
                                     scope.launch {
-                                        listState.animateScrollToItem((totalItems - 1).coerceAtLeast(0))
+                                        listState.animateScrollToItem(0)
                                     }
                                 },
                                 shape = CircleShape,
                                 color = statusColors.composerPill,
                                 border = BorderStroke(1.dp, statusColors.borderSubtle),
                                 shadowElevation = 4.dp,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 10.dp)
-                                    .size(38.dp),
+                                modifier = Modifier.size(38.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "Scroll to bottom",
+                                        contentDescription = "Scroll to latest message",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -724,15 +897,151 @@ private fun EmptyChatWelcomeCanvas(
 }
 
 /**
+ * Pinned 1-tap Live Swarm Banner directly beneath the Chat Top Bar whenever a session
+ * has an attached Swarm. Eliminates hunting through overflow menus.
+ */
+@Composable
+private fun AttachedSwarmBanner(
+    swarm: Swarm,
+    onOpen: () -> Unit,
+) {
+    val statusColors = LocalAntigravityStatusColors.current
+    val isActive = swarm.status.equals("active", ignoreCase = true) || swarm.activeCount > 0
+    val bgColor = if (isActive) statusColors.runningContainer else statusColors.surfaceElevated
+    val borderColor = if (isActive) {
+        statusColors.running.copy(alpha = 0.42f)
+    } else {
+        statusColors.borderSubtle
+    }
+    val metaLine = buildString {
+        if (swarm.activeCount > 0) {
+            append("${swarm.activeCount} working")
+            if (swarm.memberCount > 0) append(" / ${swarm.memberCount}")
+        } else if (swarm.memberCount > 0) {
+            append("${swarm.memberCount} workers")
+        }
+        if (swarm.messageCount > 0) {
+            if (isNotEmpty()) append(" · ")
+            append("${swarm.messageCount} posts")
+        }
+        if (isEmpty()) {
+            append(if (isActive) "Live board active" else "View swarm board")
+        }
+    }
+
+    Surface(
+        onClick = onOpen,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Surface(
+                    color = if (isActive) {
+                        statusColors.running.copy(alpha = 0.16f)
+                    } else {
+                        statusColors.neutralContainer
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Hub,
+                            contentDescription = null,
+                            tint = if (isActive) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PulsingLiveDot(
+                        color = if (isActive) statusColors.running else statusColors.neutral,
+                        size = 7.dp,
+                        pulsing = isActive,
+                    )
+                    Text(
+                        text = swarm.title.ifBlank { "Active Swarm" },
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isActive) {
+                        statusColors.running
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Surface(
+                color = if (isActive) {
+                    statusColors.running.copy(alpha = 0.18f)
+                } else {
+                    statusColors.composerPill
+                },
+                shape = RoundedCornerShape(999.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                ) {
+                    Text(
+                        text = "Swarm",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isActive) statusColors.running else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = if (isActive) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * Editorial ChatGPT Mobile Message Row:
- * - User message: right-aligned borderless pill bubble (`maxWidth = 82%`).
- * - Assistant message: full-width edge-to-edge editorial prose with rendered Markdown,
- *   styled copyable Code Blocks, quiet 1-line `"Worked with N tools ›"` disclosure,
- *   and subtle Copy button under replies.
+ * - User message: right-aligned asymmetric pill bubble (`maxWidth = 84%`) with subtle border.
+ * - Assistant message: full-width editorial prose with syntax-highlighted code blocks, GFM tables,
+ *   interactive bordered tool/thinking pill chip, and model + timestamp + Copy footer.
  * - Error message: calm rose hairline callout.
  */
 @Composable
-private fun EditorialChatMessageRow(event: TranscriptEvent) {
+private fun EditorialChatMessageRow(
+    event: TranscriptEvent,
+    availableModels: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
+) {
     val statusColors = LocalAntigravityStatusColors.current
     val clipboardManager = LocalClipboardManager.current
     val isUser = event.role.equals("user", ignoreCase = true)
@@ -741,14 +1050,20 @@ private fun EditorialChatMessageRow(event: TranscriptEvent) {
 
     if (isUser) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val maxBubbleWidth = maxWidth * 0.82f
+            val maxBubbleWidth = maxWidth * 0.84f
             Box(
                 contentAlignment = Alignment.CenterEnd,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Surface(
                     color = statusColors.userBubble,
-                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, statusColors.borderSubtle),
+                    shape = RoundedCornerShape(
+                        topStart = 20.dp,
+                        topEnd = 20.dp,
+                        bottomStart = 20.dp,
+                        bottomEnd = 6.dp,
+                    ),
                     modifier = Modifier.widthIn(max = maxBubbleWidth),
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) {
@@ -801,7 +1116,7 @@ private fun EditorialChatMessageRow(event: TranscriptEvent) {
         return
     }
 
-    // Assistant edge-to-edge editorial prose (zero box/card clutter)
+    // Assistant edge-to-edge editorial prose (zero heavy outer card clutter)
     var expandedDisclosure by remember { mutableStateOf(false) }
     var copiedReply by remember(event.text) { mutableStateOf(false) }
 
@@ -813,13 +1128,13 @@ private fun EditorialChatMessageRow(event: TranscriptEvent) {
     }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         val hasThinking = !event.thinking.isNullOrBlank()
         val hasTools = event.toolCalls.isNotEmpty()
         if (hasThinking || hasTools) {
-            QuietWorkDisclosure(
+            WorkDisclosurePill(
                 thinking = event.thinking,
                 toolCalls = event.toolCalls,
                 expanded = expandedDisclosure,
@@ -834,126 +1149,240 @@ private fun EditorialChatMessageRow(event: TranscriptEvent) {
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            // Subtle Copy button under assistant reply
+            // Crisp assistant footer: subtle model badge + timestamp + Copy button
+            val modelLabel = remember(event.model, availableModels) {
+                event.model?.takeIf { it.isNotBlank() }?.let { shortModelName(it, availableModels) }
+            }
+            val relativeTs = remember(event.timestamp) { formatRelativeTime(event.timestamp) }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable {
-                        clipboardManager.setText(AnnotatedString(event.text))
-                        copiedReply = true
-                    }
-                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
             ) {
-                Icon(
-                    imageVector = if (copiedReply) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    contentDescription = if (copiedReply) "Copied reply" else "Copy reply",
-                    tint = if (copiedReply) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = if (copiedReply) "Copied" else "Copy",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (copiedReply) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            clipboardManager.setText(AnnotatedString(event.text))
+                            copiedReply = true
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (copiedReply) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = if (copiedReply) "Copied reply" else "Copy reply",
+                        tint = if (copiedReply) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (copiedReply) "Copied" else "Copy",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (copiedReply) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (!modelLabel.isNullOrBlank()) {
+                    Surface(
+                        color = statusColors.surfaceElevated,
+                        border = BorderStroke(1.dp, statusColors.borderSubtle),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = modelLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+
+                if (relativeTs.isNotBlank()) {
+                    Text(
+                        text = relativeTs,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Quiet 1-line ChatGPT-style collapsible work disclosure:
- * e.g. `Worked with 4 tools ›` or `Thought · Worked with 2 tools ›`
+ * Interactive expandable tool & thinking disclosure pill:
+ * Shows status dot, tool count, preview of unique tool names, and expands cleanly into
+ * a tinted reasoning block + structured monospace tool execution list.
  */
 @Composable
-private fun QuietWorkDisclosure(
+private fun WorkDisclosurePill(
     thinking: String?,
     toolCalls: List<ToolCallSummary>,
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
     val statusColors = LocalAntigravityStatusColors.current
+    val hasErrorTool = remember(toolCalls) {
+        toolCalls.any { it.status.equals("ERROR", ignoreCase = true) }
+    }
+    val toolPreview = remember(toolCalls) {
+        val unique = toolCalls.map { it.name }.distinct()
+        when {
+            unique.isEmpty() -> ""
+            unique.size <= 2 -> unique.joinToString(", ")
+            else -> "${unique.take(2).joinToString(", ")} +${unique.size - 2}"
+        }
+    }
     val summaryLabel = remember(thinking, toolCalls) {
         val hasThought = !thinking.isNullOrBlank()
         val count = toolCalls.size
         when {
             hasThought && count > 0 ->
-                "Thought · Worked with $count ${if (count == 1) "tool" else "tools"}"
+                "Thought · Used $count ${if (count == 1) "tool" else "tools"}"
             count > 0 ->
-                "Worked with $count ${if (count == 1) "tool" else "tools"}"
+                "Used $count ${if (count == 1) "tool" else "tools"}"
             else -> "Thought"
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onToggle)
-            .padding(vertical = 2.dp),
+    Surface(
+        color = statusColors.surfaceElevated,
+        border = BorderStroke(
+            1.dp,
+            if (hasErrorTool) statusColors.error.copy(alpha = 0.4f) else statusColors.borderSubtle,
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = summaryLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            Icon(
-                imageVector = if (expanded) {
-                    Icons.Rounded.KeyboardArrowDown
-                } else {
-                    Icons.AutoMirrored.Rounded.KeyboardArrowRight
-                },
-                contentDescription = if (expanded) "Collapse details" else "Expand details",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-
-        AnimatedVisibility(visible = expanded) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier
-                    .padding(top = 8.dp, start = 8.dp)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
             ) {
-                if (!thinking.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (hasErrorTool) statusColors.error else statusColors.running),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Terminal,
+                    contentDescription = null,
+                    tint = if (hasErrorTool) statusColors.error else statusColors.running,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = summaryLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (toolPreview.isNotEmpty()) {
                     Text(
-                        text = thinking,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = toolPreview,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
-                for (tc in toolCalls) {
-                    val isErr = tc.status.equals("ERROR", ignoreCase = true)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
+                Icon(
+                    imageVector = if (expanded) {
+                        Icons.Rounded.KeyboardArrowDown
+                    } else {
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                    },
+                    contentDescription = if (expanded) "Collapse details" else "Expand details",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    HorizontalDivider(color = statusColors.borderSubtle, thickness = 1.dp)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 11.dp, end = 11.dp, bottom = 10.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(if (isErr) statusColors.error else statusColors.running),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = buildString {
-                                append(tc.name)
-                                if (!tc.summary.isNullOrBlank()) {
-                                    append(" — ")
-                                    append(tc.summary)
+                        if (!thinking.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.5.dp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(statusColors.running.copy(alpha = 0.65f)),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = thinking,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        for (tc in toolCalls) {
+                            val isErr = tc.status.equals("ERROR", ignoreCase = true)
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isErr) statusColors.error else statusColors.running),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = tc.name,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = if (isErr) statusColors.error else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!tc.summary.isNullOrBlank()) {
+                                        Text(
+                                            text = tc.summary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isErr) statusColors.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            }
+                        }
                     }
                 }
             }

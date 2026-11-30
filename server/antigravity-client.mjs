@@ -617,6 +617,8 @@ export function createAntigravityClient(options = {}) {
 
   let projectsCache = { ts: 0, data: null };
   let lastLsReachable = null;
+  const transcriptCache = new Map(); // `${convId}:${mtimeMs}:${size}:${includeEvents}` -> parsed summary
+  const MAX_TRANSCRIPT_CACHE = 16;
 
   function getLsEndpoint() {
     if (!lsAddressRaw || !csrfToken) return null;
@@ -736,6 +738,14 @@ export function createAntigravityClient(options = {}) {
     try {
       st = fs.statSync(tPath);
       if (st.size === 0) return null;
+      const cacheKey = `${convId}:${Math.trunc(st.mtimeMs)}:${st.size}:${includeEvents ? 1 : 0}:${isContinuation ? 1 : 0}`;
+      const cached = transcriptCache.get(cacheKey);
+      if (cached) {
+        return {
+          ...cached,
+          events: includeEvents && Array.isArray(cached.events) ? cached.events.slice(-maxEvents) : undefined,
+        };
+      }
       raw = includeEvents
         ? readTranscriptSafe(tPath, MAX_DETAIL_TRANSCRIPT_BYTES)
         : readCappedFile(tPath, 96 * 1024);
@@ -852,7 +862,7 @@ export function createAntigravityClient(options = {}) {
     const mtimeMs = Math.trunc(st.mtimeMs);
     const updatedAt = lastTs || new Date(mtimeMs).toISOString();
 
-    return {
+    const summaryObj = {
       id: convId,
       title: firstUserText || "Untitled session",
       lastMessage: lastMessage || firstUserText || null,
@@ -865,6 +875,16 @@ export function createAntigravityClient(options = {}) {
       updatedAt,
       day: localDateStr(updatedAt) || localDateStr(mtimeMs),
       mtimeMs,
+      events: includeEvents ? events : undefined,
+    };
+    const cacheKey = `${convId}:${mtimeMs}:${st.size}:${includeEvents ? 1 : 0}:${isContinuation ? 1 : 0}`;
+    if (transcriptCache.size >= MAX_TRANSCRIPT_CACHE) {
+      const oldestKey = transcriptCache.keys().next().value;
+      if (oldestKey) transcriptCache.delete(oldestKey);
+    }
+    transcriptCache.set(cacheKey, summaryObj);
+    return {
+      ...summaryObj,
       events: includeEvents ? events.slice(-maxEvents) : undefined,
     };
   }
@@ -1088,8 +1108,9 @@ export function createAntigravityClient(options = {}) {
     };
   }
 
-  async function getSessionDetail(sessionId, { maxEvents = 200 } = {}) {
+  async function getSessionDetail(sessionId, { maxEvents = 40, before = null } = {}) {
     assertSafeId(sessionId, "sessionId");
+    const cappedLimit = Math.max(1, Math.min(400, Math.trunc(Number(maxEvents) || 40)));
     const [rpc, childRpc, contRpc] = await Promise.all([
       callConversationRpc("GetConversation", { conversationId: sessionId }),
       callConversationRpc("ListConversations", { parentConversationId: sessionId, pageSize: 30 }),
@@ -1098,7 +1119,7 @@ export function createAntigravityClient(options = {}) {
 
     let disk = null;
     try {
-      disk = parseTranscriptSummary(sessionId, { includeEvents: true, maxEvents });
+      disk = parseTranscriptSummary(sessionId, { includeEvents: true, maxEvents: 2000 });
     } catch {
       disk = null;
     }
@@ -1182,13 +1203,26 @@ export function createAntigravityClient(options = {}) {
     const activeConversationId = latestCont ? latestCont.id : sessionId;
     const activeStatus = latestCont ? latestCont.status : session.status;
 
+    const totalEvents = mergedEvents.length;
+    const beforeNum = before !== null && before !== undefined && String(before).trim() !== ""
+      ? Number(before)
+      : NaN;
+    const endIdx = Number.isFinite(beforeNum)
+      ? Math.max(0, Math.min(totalEvents, Math.trunc(beforeNum)))
+      : totalEvents;
+    const startIdx = Math.max(0, endIdx - cappedLimit);
+    const pageEvents = mergedEvents.slice(startIdx, endIdx);
+
     return {
       ok: true,
       session,
       activeConversationId,
       activeStatus,
       continuations,
-      events: mergedEvents.slice(-maxEvents),
+      events: pageEvents,
+      totalEvents,
+      oldestIndex: startIdx,
+      hasMore: startIdx > 0,
       children,
       swarm,
       outbox,

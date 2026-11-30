@@ -16,11 +16,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -43,25 +47,28 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yunusemrejs.antigravitymobile.ui.theme.LocalAntigravityStatusColors
 import kotlinx.coroutines.delay
 
-private sealed interface MarkdownBlock {
+internal sealed interface MarkdownBlock {
     data class Heading(val level: Int, val text: String) : MarkdownBlock
     data class Paragraph(val text: String) : MarkdownBlock
     data class BlockQuote(val text: String) : MarkdownBlock
-    data class BulletItem(val marker: String, val text: String) : MarkdownBlock
+    data class BulletItem(val marker: String, val text: String, val isOrdered: Boolean = false) : MarkdownBlock
     data class CodeBlock(val language: String?, val code: String) : MarkdownBlock
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
+    data object HorizontalRule : MarkdownBlock
 }
 
 /**
  * Editorial Compose Markdown renderer for ChatGPT-style Session Chat and Swarm Board messages.
- * Renders headings, fenced code blocks with language header strip + working Copy button
- * (`LocalClipboardManager`), blockquotes, bullet/numbered lists, **bold**, *italic*,
- * `inline code`, and optional `@mentions`.
+ * Renders headings, syntax-highlighted fenced code blocks with language pill + working Copy button,
+ * scrollable GFM tables, accent blockquotes, crisp lists, horizontal rules, **bold**, *italic*,
+ * tinted `inline code`, [links](url), and optional `@mentions`.
  */
 @Composable
 fun MarkdownText(
@@ -72,80 +79,133 @@ fun MarkdownText(
     highlightMentions: Boolean = false,
 ) {
     val statusColors = LocalAntigravityStatusColors.current
-    val inlineCodeBg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val mentionColor = statusColors.running
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val inlineCodeBg = if (isDark) Color(0xFF23252C) else Color(0xFFEEEEF3)
+    val inlineCodeFg = if (isDark) Color(0xFF93C5FD) else Color(0xFF0F766E)
+    val accentColor = statusColors.running
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
         modifier = modifier,
     ) {
         for (block in blocks) {
             when (block) {
                 is MarkdownBlock.Heading -> {
                     val headingStyle = when (block.level) {
-                        1 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
-                        2 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                        else -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+                        1 -> MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                        )
+                        2 -> MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.5.sp,
+                        )
+                        else -> MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
-                    Text(
-                        text = buildInlineAnnotatedString(
+                    val headingAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions) {
+                        buildInlineAnnotatedString(
                             raw = block.text,
                             inlineCodeBg = inlineCodeBg,
-                            mentionColor = mentionColor,
+                            inlineCodeFg = inlineCodeFg,
+                            accentColor = accentColor,
                             highlightMentions = highlightMentions,
-                        ),
-                        style = headingStyle,
-                        color = textColor,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+                        )
+                    }
+                    Column(modifier = Modifier.padding(top = if (block.level <= 2) 6.dp else 3.dp)) {
+                        Text(
+                            text = headingAnnotated,
+                            style = headingStyle,
+                            color = textColor,
+                        )
+                        if (block.level == 1) {
+                            Spacer(modifier = Modifier.height(5.dp))
+                            HorizontalDivider(color = statusColors.borderSubtle, thickness = 1.dp)
+                        }
+                    }
                 }
 
                 is MarkdownBlock.BlockQuote -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .padding(vertical = 2.dp),
+                    val quoteAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions) {
+                        buildInlineAnnotatedString(
+                            raw = block.text,
+                            inlineCodeBg = inlineCodeBg,
+                            inlineCodeFg = inlineCodeFg,
+                            accentColor = accentColor,
+                            highlightMentions = highlightMentions,
+                        )
+                    }
+                    Surface(
+                        color = statusColors.surfaceElevated,
+                        shape = RoundedCornerShape(
+                            topStart = 4.dp,
+                            bottomStart = 4.dp,
+                            topEnd = 10.dp,
+                            bottomEnd = 10.dp,
+                        ),
+                        border = BorderStroke(1.dp, statusColors.borderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .width(3.dp)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(MaterialTheme.colorScheme.outline),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = buildInlineAnnotatedString(
-                                raw = block.text,
-                                inlineCodeBg = inlineCodeBg,
-                                mentionColor = mentionColor,
-                                highlightMentions = highlightMentions,
-                            ),
-                            style = textStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(statusColors.running.copy(alpha = 0.8f)),
+                            )
+                            Text(
+                                text = quoteAnnotated,
+                                style = textStyle.copy(fontSize = 14.5.sp, lineHeight = 22.sp),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                            )
+                        }
                     }
                 }
 
                 is MarkdownBlock.BulletItem -> {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = block.marker,
-                            style = textStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 2.dp),
+                    val bulletAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions) {
+                        buildInlineAnnotatedString(
+                            raw = block.text,
+                            inlineCodeBg = inlineCodeBg,
+                            inlineCodeFg = inlineCodeFg,
+                            accentColor = accentColor,
+                            highlightMentions = highlightMentions,
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (block.isOrdered) {
+                            Text(
+                                text = block.marker,
+                                style = textStyle.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+                                color = statusColors.running,
+                                modifier = Modifier
+                                    .widthIn(min = 20.dp)
+                                    .padding(top = 1.dp),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 9.dp, start = 4.dp, end = 6.dp)
+                                    .size(5.5.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColors.running.copy(alpha = 0.85f)),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = buildInlineAnnotatedString(
-                                raw = block.text,
-                                inlineCodeBg = inlineCodeBg,
-                                mentionColor = mentionColor,
-                                highlightMentions = highlightMentions,
-                            ),
+                            text = bulletAnnotated,
                             style = textStyle,
                             color = textColor,
                             modifier = Modifier.weight(1f),
@@ -154,13 +214,17 @@ fun MarkdownText(
                 }
 
                 is MarkdownBlock.Paragraph -> {
-                    Text(
-                        text = buildInlineAnnotatedString(
+                    val paragraphAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions) {
+                        buildInlineAnnotatedString(
                             raw = block.text,
                             inlineCodeBg = inlineCodeBg,
-                            mentionColor = mentionColor,
+                            inlineCodeFg = inlineCodeFg,
+                            accentColor = accentColor,
                             highlightMentions = highlightMentions,
-                        ),
+                        )
+                    }
+                    Text(
+                        text = paragraphAnnotated,
                         style = textStyle,
                         color = textColor,
                     )
@@ -170,7 +234,116 @@ fun MarkdownText(
                     ChatGptCodeBlockCard(
                         language = block.language,
                         code = block.code,
+                        isDark = isDark,
                     )
+                }
+
+                is MarkdownBlock.Table -> {
+                    MarkdownTableCard(
+                        headers = block.headers,
+                        rows = block.rows,
+                        inlineCodeBg = inlineCodeBg,
+                        inlineCodeFg = inlineCodeFg,
+                        accentColor = accentColor,
+                        highlightMentions = highlightMentions,
+                    )
+                }
+
+                MarkdownBlock.HorizontalRule -> {
+                    HorizontalDivider(
+                        color = statusColors.borderSubtle,
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTableCard(
+    headers: List<String>,
+    rows: List<List<String>>,
+    inlineCodeBg: Color,
+    inlineCodeFg: Color,
+    accentColor: Color,
+    highlightMentions: Boolean,
+) {
+    val statusColors = LocalAntigravityStatusColors.current
+    val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
+
+    Surface(
+        color = statusColors.surfaceElevated,
+        border = BorderStroke(1.dp, statusColors.borderSubtle),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            if (headers.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .background(statusColors.codeHeader)
+                        .padding(horizontal = 4.dp),
+                ) {
+                    for (colIdx in 0 until colCount) {
+                        val cell = headers.getOrElse(colIdx) { "" }
+                        Text(
+                            text = buildInlineAnnotatedString(
+                                raw = cell,
+                                inlineCodeBg = inlineCodeBg,
+                                inlineCodeFg = inlineCodeFg,
+                                accentColor = accentColor,
+                                highlightMentions = highlightMentions,
+                            ),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .widthIn(min = 104.dp, max = 210.dp)
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(color = statusColors.borderSubtle, thickness = 1.dp)
+            }
+
+            rows.forEachIndexed { rowIdx, row ->
+                val rowBg = if (rowIdx % 2 == 1) {
+                    statusColors.codeHeader.copy(alpha = 0.35f)
+                } else {
+                    Color.Transparent
+                }
+                Row(
+                    modifier = Modifier
+                        .background(rowBg)
+                        .padding(horizontal = 4.dp),
+                ) {
+                    for (colIdx in 0 until colCount) {
+                        val cell = row.getOrElse(colIdx) { "" }
+                        Text(
+                            text = buildInlineAnnotatedString(
+                                raw = cell,
+                                inlineCodeBg = inlineCodeBg,
+                                inlineCodeFg = inlineCodeFg,
+                                accentColor = accentColor,
+                                highlightMentions = highlightMentions,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .widthIn(min = 104.dp, max = 210.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                if (rowIdx < rows.lastIndex) {
+                    HorizontalDivider(color = statusColors.borderSubtle.copy(alpha = 0.65f), thickness = 1.dp)
                 }
             }
         }
@@ -181,10 +354,15 @@ fun MarkdownText(
 private fun ChatGptCodeBlockCard(
     language: String?,
     code: String,
+    isDark: Boolean,
 ) {
     val statusColors = LocalAntigravityStatusColors.current
     val clipboardManager = LocalClipboardManager.current
     var copied by remember(code) { mutableStateOf(false) }
+    val highlighted = remember(code, language, isDark) {
+        highlightCodeAnnotatedString(code = code, language = language, isDark = isDark)
+    }
+    val lineCount = remember(code) { if (code.isEmpty()) 0 else code.count { it == '\n' } + 1 }
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -200,7 +378,7 @@ private fun ChatGptCodeBlockCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header strip: language label + Copy button
+            // Header strip: language badge + line count + Copy button
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,11 +387,23 @@ private fun ChatGptCodeBlockCard(
                     .background(statusColors.codeHeader)
                     .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
-                Text(
-                    text = language?.lowercase().orEmpty().ifBlank { "code" },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = language?.lowercase().orEmpty().ifBlank { "code" },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                    )
+                    if (lineCount >= 6) {
+                        Text(
+                            text = "$lineCount lines",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        )
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -239,13 +429,13 @@ private fun ChatGptCodeBlockCard(
                 }
             }
 
-            // Horizontally scrollable monospace code body
+            // Horizontally scrollable syntax-highlighted monospace code body
             Text(
-                text = code,
+                text = highlighted,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
+                    lineHeight = 19.sp,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
@@ -257,10 +447,126 @@ private fun ChatGptCodeBlockCard(
     }
 }
 
+private val CODE_KEYWORDS = setOf(
+    "abstract", "and", "as", "async", "await", "bool", "boolean", "break", "case", "catch",
+    "class", "companion", "const", "continue", "data", "def", "default", "defer", "delete",
+    "do", "elif", "else", "enum", "export", "extends", "false", "final", "finally", "fn",
+    "for", "from", "fun", "func", "function", "go", "if", "impl", "implements", "import",
+    "in", "init", "int", "interface", "internal", "is", "let", "match", "mut", "new", "nil",
+    "none", "not", "null", "object", "open", "or", "override", "package", "pass", "private",
+    "protected", "pub", "public", "raise", "readonly", "return", "sealed", "self", "static",
+    "string", "struct", "super", "suspend", "switch", "this", "throw", "throws", "trait",
+    "true", "try", "type", "typeof", "undefined", "use", "val", "var", "void", "when",
+    "where", "while", "with", "yield",
+    "SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "SET", "DELETE", "CREATE",
+    "ALTER", "TABLE", "INDEX", "JOIN", "LEFT", "RIGHT", "INNER", "ON", "GROUP", "ORDER",
+    "BY", "LIMIT", "VALUES", "RETURNING",
+)
+
+private val CODE_TOKEN_REGEX = Regex(
+    """(//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(@[A-Za-z_][A-Za-z0-9_]*)|\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b"""
+)
+
+internal fun highlightCodeAnnotatedString(
+    code: String,
+    language: String?,
+    isDark: Boolean,
+): AnnotatedString = buildAnnotatedString {
+    val lang = language?.trim()?.lowercase().orEmpty()
+    val commentColor = if (isDark) Color(0xFF7B8190) else Color(0xFF6B7280)
+    val stringColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF047857)
+    val keywordColor = if (isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
+    val numberColor = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val typeColor = if (isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+    val diffAddColor = if (isDark) Color(0xFF34D399) else Color(0xFF047857)
+    val diffDelColor = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val diffHunkColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
+
+    if (lang == "diff" || lang == "patch") {
+        val lines = code.split('\n')
+        lines.forEachIndexed { idx, line ->
+            val style = when {
+                line.startsWith("@@") -> SpanStyle(color = diffHunkColor, fontWeight = FontWeight.Medium)
+                line.startsWith("+") && !line.startsWith("+++") -> SpanStyle(color = diffAddColor)
+                line.startsWith("-") && !line.startsWith("---") -> SpanStyle(color = diffDelColor)
+                else -> null
+            }
+            if (style != null) {
+                withStyle(style) { append(line) }
+            } else {
+                append(line)
+            }
+            if (idx < lines.lastIndex) append('\n')
+        }
+        return@buildAnnotatedString
+    }
+
+    var cursor = 0
+    for (match in CODE_TOKEN_REGEX.findAll(code)) {
+        if (match.range.first > cursor) {
+            append(code.substring(cursor, match.range.first))
+        }
+        val comment = match.groups[1]?.value
+        val stringLit = match.groups[2]?.value
+        val annotation = match.groups[3]?.value
+        val number = match.groups[4]?.value
+        val ident = match.groups[5]?.value
+
+        when {
+            comment != null -> {
+                val isShellOrPy = lang in setOf("sh", "bash", "zsh", "shell", "py", "python", "yaml", "yml", "toml", "ruby", "rb")
+                if (!comment.startsWith("#") || isShellOrPy) {
+                    withStyle(SpanStyle(color = commentColor, fontStyle = FontStyle.Italic)) {
+                        append(comment)
+                    }
+                } else {
+                    append(comment)
+                }
+            }
+            stringLit != null -> {
+                withStyle(SpanStyle(color = stringColor)) { append(stringLit) }
+            }
+            annotation != null -> {
+                withStyle(SpanStyle(color = typeColor)) { append(annotation) }
+            }
+            number != null -> {
+                withStyle(SpanStyle(color = numberColor)) { append(number) }
+            }
+            ident != null -> {
+                when {
+                    CODE_KEYWORDS.contains(ident) -> {
+                        withStyle(SpanStyle(color = keywordColor, fontWeight = FontWeight.Medium)) {
+                            append(ident)
+                        }
+                    }
+                    ident.length >= 2 && ident[0].isUpperCase() && ident.any { it.isLowerCase() } -> {
+                        withStyle(SpanStyle(color = typeColor)) { append(ident) }
+                    }
+                    else -> append(ident)
+                }
+            }
+            else -> append(match.value)
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < code.length) {
+        append(code.substring(cursor))
+    }
+}
+
 private val ORDERED_LIST_REGEX = Regex("^(\\d+\\.)\\s+(.*)$")
 private val HEADING_REGEX = Regex("^(#{1,4})\\s+(.*)$")
+private val HR_REGEX = Regex("^([-*_])(?:\\s*\\1){2,}$")
+private val TABLE_SEP_REGEX = Regex("^\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)*\\|?$")
 
-private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
+private fun splitTableRow(line: String): List<String> {
+    var trimmed = line.trim()
+    if (trimmed.startsWith("|")) trimmed = trimmed.substring(1)
+    if (trimmed.endsWith("|")) trimmed = trimmed.dropLast(1)
+    return trimmed.split('|').map { it.trim() }
+}
+
+internal fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
     val lines = raw.replace("\r\n", "\n").split('\n')
     val blocks = mutableListOf<MarkdownBlock>()
     val paragraphBuffer = mutableListOf<String>()
@@ -298,6 +604,32 @@ private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
             continue
         }
 
+        if (HR_REGEX.matches(trimmed)) {
+            flushParagraph()
+            blocks.add(MarkdownBlock.HorizontalRule)
+            i += 1
+            continue
+        }
+
+        // GFM pipe table: header row containing '|' + separator row matching '---'
+        if (
+            trimmed.contains('|') &&
+            i + 1 < lines.size &&
+            lines[i + 1].trim().contains('-') &&
+            TABLE_SEP_REGEX.matches(lines[i + 1].trim())
+        ) {
+            flushParagraph()
+            val headers = splitTableRow(trimmed)
+            val rows = mutableListOf<List<String>>()
+            i += 2
+            while (i < lines.size && lines[i].trim().isNotEmpty() && lines[i].contains('|')) {
+                rows.add(splitTableRow(lines[i]))
+                i += 1
+            }
+            blocks.add(MarkdownBlock.Table(headers = headers, rows = rows))
+            continue
+        }
+
         val headingMatch = HEADING_REGEX.matchEntire(trimmed)
         if (headingMatch != null) {
             flushParagraph()
@@ -311,7 +643,7 @@ private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
             continue
         }
 
-        if (trimmed.startsWith("> ")) {
+        if (trimmed.startsWith("> ") || trimmed == ">") {
             flushParagraph()
             val quoteLines = mutableListOf<String>()
             while (i < lines.size && lines[i].trim().startsWith(">")) {
@@ -324,7 +656,7 @@ private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
 
         if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")) {
             flushParagraph()
-            blocks.add(MarkdownBlock.BulletItem("•", trimmed.substring(2).trim()))
+            blocks.add(MarkdownBlock.BulletItem("•", trimmed.substring(2).trim(), isOrdered = false))
             i += 1
             continue
         }
@@ -336,6 +668,7 @@ private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
                 MarkdownBlock.BulletItem(
                     marker = orderedMatch.groupValues[1],
                     text = orderedMatch.groupValues[2].trim(),
+                    isOrdered = true,
                 )
             )
             i += 1
@@ -350,13 +683,14 @@ private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
 }
 
 private val INLINE_TOKEN_REGEX = Regex(
-    "`([^`]+)`|\\*\\*([^*]+)\\*\\*|__([^_]+)__|(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)|(@[a-zA-Z0-9_-]+)"
+    "`([^`]+)`|\\[([^\\]]+)]\\((https?://[^)\\s]+)\\)|\\*\\*([^*]+)\\*\\*|__([^_]+)__|(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)|(@[a-zA-Z0-9_-]+)"
 )
 
 private fun buildInlineAnnotatedString(
     raw: String,
     inlineCodeBg: Color,
-    mentionColor: Color,
+    inlineCodeFg: Color,
+    accentColor: Color,
     highlightMentions: Boolean,
 ): AnnotatedString = buildAnnotatedString {
     var cursor = 0
@@ -365,10 +699,11 @@ private fun buildInlineAnnotatedString(
             append(raw.substring(cursor, match.range.first))
         }
         val codeGroup = match.groups[1]?.value
-        val boldStars = match.groups[2]?.value
-        val boldUnders = match.groups[3]?.value
-        val italicGroup = match.groups[4]?.value
-        val mentionGroup = match.groups[5]?.value
+        val linkLabel = match.groups[2]?.value
+        val boldStars = match.groups[4]?.value
+        val boldUnders = match.groups[5]?.value
+        val italicGroup = match.groups[6]?.value
+        val mentionGroup = match.groups[7]?.value
 
         when {
             codeGroup != null -> {
@@ -376,10 +711,23 @@ private fun buildInlineAnnotatedString(
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
                         background = inlineCodeBg,
+                        color = inlineCodeFg,
                         fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 ) {
-                    append(" $codeGroup ")
+                    append("\u00A0$codeGroup\u00A0")
+                }
+            }
+            linkLabel != null -> {
+                withStyle(
+                    SpanStyle(
+                        color = accentColor,
+                        fontWeight = FontWeight.Medium,
+                        textDecoration = TextDecoration.Underline,
+                    )
+                ) {
+                    append(linkLabel)
                 }
             }
             boldStars != null || boldUnders != null -> {
@@ -393,7 +741,7 @@ private fun buildInlineAnnotatedString(
                 }
             }
             mentionGroup != null && highlightMentions -> {
-                withStyle(SpanStyle(color = mentionColor, fontWeight = FontWeight.SemiBold)) {
+                withStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.SemiBold)) {
                     append(mentionGroup)
                 }
             }

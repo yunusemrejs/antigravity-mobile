@@ -171,15 +171,21 @@ class BridgeApiClient(
     suspend fun getSessionDetail(
         credentials: StoredCredentials,
         sessionId: String,
-        maxEvents: Int = 120,
-    ): Result<SessionDetailResponse> =
-        executeJson(
+        maxEvents: Int = 40,
+        before: Int? = null,
+    ): Result<SessionDetailResponse> {
+        val params = buildMap {
+            put("maxEvents", maxEvents.toString())
+            if (before != null) put("before", before.toString())
+        }
+        return executeJson(
             method = "GET",
             baseUrl = credentials.baseUrl,
             path = "/api/v1/sessions/${encodeSegment(sessionId)}",
-            queryParams = mapOf("maxEvents" to maxEvents.toString()),
+            queryParams = params,
             token = credentials.token,
         )
+    }
 
     suspend fun updateSession(
         credentials: StoredCredentials,

@@ -100,6 +100,7 @@ data class AntigravityUiState(
     val optimisticMessages: List<TranscriptEvent> = emptyList(),
     val activeContinuationNote: String? = null,
     val isLoadingSessionDetail: Boolean = false,
+    val isLoadingOlderEvents: Boolean = false,
     val isSendingPrompt: Boolean = false,
 
     // Project Drill-Down
@@ -584,6 +585,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                 optimisticMessages = emptyList(),
                 activeContinuationNote = null,
                 isLoadingSessionDetail = false,
+                isLoadingOlderEvents = false,
                 sessionReturnProject = null,
                 composerProject = project,
             )
@@ -600,6 +602,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                 selectedSessionDetail = null,
                 optimisticMessages = emptyList(),
                 activeContinuationNote = null,
+                isLoadingOlderEvents = false,
                 sessionReturnProject = null,
             )
         }
@@ -682,6 +685,9 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(sessionSearch = query) }
     }
 
+    private fun eventStableKey(event: TranscriptEvent): String =
+        "${event.conversationId.orEmpty()}|${event.stepIndex}|${event.role}|${event.timestamp.orEmpty()}|${event.text.hashCode()}"
+
     fun openSession(
         sessionId: String,
         silent: Boolean = false,
@@ -706,26 +712,49 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                 optimisticMessages = if (switchingSession) emptyList() else current.optimisticMessages,
                 activeContinuationNote = if (switchingSession) null else current.activeContinuationNote,
                 isLoadingSessionDetail = !silent && (switchingSession || current.selectedSessionDetail == null),
+                isLoadingOlderEvents = if (switchingSession) false else current.isLoadingOlderEvents,
                 sessionReturnProject = resolvedReturnProject,
                 errorMessage = null,
             )
         }
         viewModelScope.launch {
-            api.getSessionDetail(creds, sessionId, maxEvents = 200)
+            api.getSessionDetail(creds, sessionId, maxEvents = 40)
                 .onSuccess { detail ->
                     _uiState.update { current ->
                         if (current.selectedSessionId != sessionId) return@update current
+                        // Preserve already-paginated older events during background silent refreshes
+                        val prev = current.selectedSessionDetail
+                        val mergedDetail = if (
+                            !switchingSession &&
+                            prev != null &&
+                            prev.session.id == sessionId &&
+                            prev.events.isNotEmpty() &&
+                            prev.oldestIndex < detail.oldestIndex
+                        ) {
+                            val freshKeys = detail.events.mapTo(HashSet()) { eventStableKey(it) }
+                            val prefixLimit = (detail.oldestIndex - prev.oldestIndex).coerceIn(0, prev.events.size)
+                            val preservedPrefix = prev.events
+                                .take(prefixLimit)
+                                .filterNot { freshKeys.contains(eventStableKey(it)) }
+                            detail.copy(
+                                events = preservedPrefix + detail.events,
+                                oldestIndex = prev.oldestIndex,
+                                hasMore = prev.hasMore,
+                            )
+                        } else {
+                            detail
+                        }
                         // Drop optimistic messages once mirrored in real transcript events or outbox
                         val mirroredTexts = buildSet {
-                            detail.events.filter { it.role.equals("user", ignoreCase = true) }
+                            mergedDetail.events.filter { it.role.equals("user", ignoreCase = true) }
                                 .forEach { add(it.text.trim()) }
-                            detail.outbox.forEach { add(it.text.trim()) }
+                            mergedDetail.outbox.forEach { add(it.text.trim()) }
                         }
                         val remainingOptimistic = current.optimisticMessages.filterNot { opt ->
                             mirroredTexts.contains(opt.text.trim())
                         }
                         current.copy(
-                            selectedSessionDetail = detail,
+                            selectedSessionDetail = mergedDetail,
                             optimisticMessages = remainingOptimistic,
                             isLoadingSessionDetail = false,
                         )
@@ -746,6 +775,47 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun loadOlderSessionEvents() {
+        val state = _uiState.value
+        val creds = state.credentials ?: return
+        val sessionId = state.selectedSessionId ?: return
+        val detail = state.selectedSessionDetail ?: return
+        if (state.isLoadingOlderEvents || !detail.hasMore || detail.oldestIndex <= 0) return
+
+        val cursor = detail.oldestIndex
+        _uiState.update { it.copy(isLoadingOlderEvents = true) }
+        viewModelScope.launch {
+            api.getSessionDetail(creds, sessionId, maxEvents = 40, before = cursor)
+                .onSuccess { older ->
+                    _uiState.update { current ->
+                        val curDetail = current.selectedSessionDetail
+                        if (current.selectedSessionId != sessionId || curDetail == null) {
+                            return@update current.copy(isLoadingOlderEvents = false)
+                        }
+                        val existingKeys = curDetail.events.mapTo(HashSet()) { eventStableKey(it) }
+                        val freshOlder = older.events.filterNot { existingKeys.contains(eventStableKey(it)) }
+                        val nextOldest = minOf(curDetail.oldestIndex, older.oldestIndex)
+                        current.copy(
+                            selectedSessionDetail = curDetail.copy(
+                                events = freshOlder + curDetail.events,
+                                totalEvents = maxOf(curDetail.totalEvents, older.totalEvents),
+                                oldestIndex = nextOldest,
+                                hasMore = older.hasMore && nextOldest > 0 && freshOlder.isNotEmpty(),
+                            ),
+                            isLoadingOlderEvents = false,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    if (err is UnauthorizedBridgeException) {
+                        handleUnauthorizedRevocation()
+                    } else {
+                        _uiState.update { it.copy(isLoadingOlderEvents = false) }
+                    }
+                }
+        }
+    }
+
     fun closeSessionDetail() {
         continuationPollJob?.cancel()
         continuationPollJob = null
@@ -760,6 +830,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                 activeContinuationNote = null,
                 sessionReturnProject = null,
                 isLoadingSessionDetail = false,
+                isLoadingOlderEvents = false,
             )
         }
     }
