@@ -85,23 +85,23 @@ Then ask Antigravity: *"Open Mobile Control and generate a QR code for my Androi
 
 ## Android Mobile UI Gallery & Step-by-Step Visual Setup
 
-Live captures rendered at Android Pixel mobile viewport (`390×844`, 2x DPR) connected to a live local bridge, live Google Antigravity Language Server, and an active multi-agent Swarm (`0` console errors, `0` horizontal overflow in Dark and Daylight themes):
+Captures rendered at Android Pixel mobile viewport (`390×844`, 2× DPR) against a synthetic demo workspace (`acme-payments-api`, `orbital-web-ui`, `edge-inference-kit`, `docs-portal`) with **0** console errors and **0** horizontal overflow in Dark and Daylight themes:
 
 ### Step 1 -> Install in 1 Line & Scan the QR Code
 
 Run `npx -y antigravity-mobile install` (or the 1-line `curl | bash` installer above), open **Mobile Control** in Antigravity's Side Pane (or run `npx -y antigravity-mobile pair --lan` / `--tunnel`), and scan the QR code from Android.
 
-### Step 2 -> Steer Sessions, Transcripts, Swarms & MCP Servers from Android
+### Step 2 -> Steer Sessions, Models & Effort, Git Diffs, Swarms & MCP from Android
 
-| 1. QR & Manual Pairing | 2. Chat-First Slide-Out Sidebar | 3. Editorial Chat & Pill Composer |
+| 1. QR & Manual Pairing | 2. Chat-First Slide-Out Sidebar | 3. Editorial Chat & Model/Effort |
 | :---: | :---: | :---: |
-| <img src="./docs/screenshots/01-qr-pairing.png" alt="Antigravity Mobile Android QR code auto-pairing and manual Crockford Base32 pairing screen in warm charcoal dark theme" width="250" /> | <img src="./docs/screenshots/02-sessions-pulse-dark.png" alt="Antigravity Mobile Android ChatGPT-style slide-out sidebar drawer with Search, Swarms, Agents, Control and MCP, Projects folders, and chronological chats" width="250" /> | <img src="./docs/screenshots/03-session-detail-prompt.png" alt="Antigravity Mobile Android editorial chat transcript with right-aligned user bubble, quiet 1-line tool disclosures, rendered Markdown prose, and floating pill composer" width="250" /> |
-| *Zero-install `#pair=` auto-exchange, native QR scanner & `XXXX-XXXX` manual entry* | *Slide-out drawer with Search, Projects folders, chronological chats & live host footer* | *Right-aligned user bubbles, quiet tool disclosures, Markdown prose & floating pill composer* |
+| <img src="./docs/screenshots/01-qr-pairing.png" alt="Antigravity Mobile Android QR code auto-pairing and manual Crockford Base32 pairing screen in warm charcoal dark theme" width="250" /> | <img src="./docs/screenshots/02-sessions-pulse-dark.png" alt="Antigravity Mobile Android ChatGPT-style slide-out sidebar drawer with Search, Swarms, Agents, Control and MCP, Projects folders, and chronological chats" width="250" /> | <img src="./docs/screenshots/03-session-detail-prompt.png" alt="Antigravity Mobile Android editorial chat transcript with model and effort selector pill, right-aligned user bubble, quiet 1-line tool disclosures, rendered Markdown prose, and floating pill composer" width="250" /> |
+| *Zero-install `#pair=` auto-exchange, native QR scanner & `XXXX-XXXX` manual entry* | *Slide-out drawer with Search, Projects folders, chronological chats & live host footer* | *Real Antigravity model + effort pill, tool disclosures, Markdown code & pill composer* |
 
-| 4. Swarm Mission Control (Live Board) | 5. Control & MCP (Daylight Light Theme) |
-| :---: | :---: |
-| <img src="./docs/screenshots/04-swarm-mission-control.png" alt="Antigravity Mobile Android live agent swarm mission control board showing worker roster pills, plan threads, one-tap mention chips, and floating pill composer" width="290" /> | <img src="./docs/screenshots/05-control-light.png" alt="Antigravity Mobile Android Control and MCP settings in daylight light theme showing theme switch, push alerts, ready MCP servers with tool counts, and 1-tap Refresh" width="290" /> |
-| *Live worker pills (`working`/`waiting`), plan threads, `@worker` chips & pill composer* | *Grouped Settings with Dark/Light switch, MCP servers (`READY`), Plugins & Revoke* |
+| 4. File-by-File Git Diff Viewer | 5. Swarm Mission Control (Live Board) | 6. Control & MCP (Daylight Theme) |
+| :---: | :---: | :---: |
+| <img src="./docs/screenshots/06-files-changed-diff.png" alt="Antigravity Mobile Android file-by-file Git diff viewer showing modified and untracked files, additions and deletions stats, color-coded unified diff with line numbers, and masked sensitive .env file" width="250" /> | <img src="./docs/screenshots/04-swarm-mission-control.png" alt="Antigravity Mobile Android live agent swarm mission control board showing worker roster pills, plan threads, one-tap mention chips, and floating pill composer" width="250" /> | <img src="./docs/screenshots/05-control-light.png" alt="Antigravity Mobile Android Control and MCP settings in daylight light theme showing theme switch, push alerts, ready MCP servers with tool counts, and 1-tap Refresh" width="250" /> |
+| *File-by-file status (`M`/`?`), line-numbered unified diffs, Copy & `.env` secret lock* | *Live worker pills (`working`/`waiting`), plan threads, `@worker` chips & pill composer* | *Grouped Settings with Dark/Light switch, MCP servers (`READY`), Plugins & Revoke* |
 
 ---
 
