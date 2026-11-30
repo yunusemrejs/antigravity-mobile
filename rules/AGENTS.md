@@ -4,7 +4,7 @@ Route mobile remote-control, QR pairing, bridge diagnostics, and phone push-aler
 
 - **Pair Android phone / open Mobile Control side pane / QR code / LAN or Cloudflare Tunnel setup** -> load `skills/remote-pair/SKILL.md` and call `agm_open_mobile_hub` or `agm_pair_device`.
 - **Check bridge status, paired devices, revoke a phone, push phone notifications, monitor sessions/swarms remotely** -> load `skills/mobile-ops/SKILL.md` and call `agm_bridge_status`, `agm_list_devices`, `agm_revoke_device`, or `agm_notify_phone`.
-- **Full overview, multi-harness CLI installation, or security architecture** -> load `skills/antigravity-mobile/SKILL.md` (and its `references/` files only when needed).
+- **Full overview, Antigravity CLI installation, or security architecture** -> load `skills/antigravity-mobile/SKILL.md` (and its `references/` files only when needed).
 - **Bridge, tunnel, LS Connect RPC, or pairing troubleshooting** -> delegate read-only diagnostics to `mobile-bridge-doctor`.
 
 Security invariants:

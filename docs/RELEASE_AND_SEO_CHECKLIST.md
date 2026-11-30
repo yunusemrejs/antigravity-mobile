@@ -35,13 +35,13 @@ Apply all 20 topics in **Repository Settings -> About -> Topics**:
 11. `remote-control`
 12. `ai-coding-agent`
 13. `agent-swarm`
-14. `claude-code`
-15. `codex`
-16. `cursor`
+14. `antigravity-ide`
+15. `git-diff`
+16. `mcp-server`
 17. `developer-tools`
 18. `cloudflare-tunnel`
 19. `local-first`
-20. `agent-skills`
+20. `sse`
 
 ---
 
@@ -51,7 +51,7 @@ A bespoke, zero-external-asset 1280×640 vector banner is committed at [`docs/as
 
 - **Canvas:** `1280 x 640 px` PNG (sRGB), safe margin `64 px` on all edges.
 - **Background:** Deep obsidian `#090B10` -> `#111524` with subtle radial indigo/copper/emerald telemetry glows and faint 32px technical grid.
-- **Left Editorial Column:** `OPEN SOURCE · MIT · ZERO RUNTIME DEPS · SSE` status pill, bold `Antigravity Mobile` title with copper-to-indigo accent, 2-line subtitle, `$ npx -y antigravity-mobile install` terminal bar, 3 capability pills (`Instant PWA + Kotlin APK`, `LAN & 4G/5G Tunnel`, `9 Coding Harnesses`), and `github.com/yunusemrejs/antigravity-mobile · Yunus Emre Kara · MIT 2026` footer.
+- **Left Editorial Column:** `OPEN SOURCE · MIT · ZERO RUNTIME DEPS · SSE` status pill, bold `Antigravity Mobile` title with copper-to-indigo accent, 2-line subtitle, `$ npx -y antigravity-mobile install` terminal bar, 3 capability pills (`Instant PWA + Kotlin APK`, `LAN & 4G/5G Tunnel`, `Git Diff + Models`), and `github.com/yunusemrejs/antigravity-mobile · Yunus Emre Kara · MIT 2026` footer.
 - **Right Dual-Device Showcase:** Overlapping Antigravity IDE `Mobile Control` QR Side Pane card (`LS READY`, `PAIR · 04:58 TTL`, crisp vector QR, `K7M2-9P4Q`) connected to an Android Mission Control phone frame showing Live SSE, 3-second "Right Now" Pulse, active Swarm worker chips, collapsible tool pill, and 1-tap Quick Prompt chips.
 
 ---
@@ -67,8 +67,8 @@ npm run check
 # 2. Verify SKILL.md stays strictly below 200 lines
 wc -l skills/antigravity-mobile/SKILL.md
 
-# 3. Verify universal installer dry-run across all 9 harnesses
-node bin/cli.mjs install --target all --scope project --dry-run
+# 3. Verify Antigravity CLI installer dry-run
+node bin/cli.mjs install --scope project --dry-run
 
 # 4. Inspect npm tarball contents (confirm zero node_modules and no secrets)
 npm pack --dry-run
@@ -81,7 +81,6 @@ node bin/cli.mjs doctor
 Check version alignment & legal hygiene before tagging:
 - `package.json` (`version`, `files` includes `THIRD_PARTY_NOTICES.md`, `dependencies: {}`)
 - `plugin.json` (`version`)
-- `.claude-plugin/marketplace.json` (`version` / plugin version)
 - `android/app/build.gradle.kts` (`applicationId = "io.github.yunusemrejs.antigravitymobile"`, `versionName`, `versionCode`, 100% OSI-clean Apache-2.0 ZXing Core — zero proprietary barcode SDKs)
 - `LICENSE` (MIT + `Copyright (c) 2026 Yunus Emre Kara`) & `THIRD_PARTY_NOTICES.md`
 - `README.md` trademark & non-affiliation disclaimer intact (top + bottom)
@@ -108,16 +107,14 @@ Check version alignment & legal hygiene before tagging:
 
 ---
 
-## 5. Multi-Channel Ecosystem Launch
+## 5. Distribution Channels
 
 | Channel | Command / Submission Target | Verification |
 | --- | --- | --- |
 | **npm Registry** | `npx antigravity-mobile@latest --help` | Provenance badge visible on `npmjs.com/package/antigravity-mobile` |
-| **skills.sh** | `npx skills add yunusemrejs/antigravity-mobile` | Verify skill card lists `antigravity-mobile`, `remote-pair`, `mobile-ops` |
-| **Antigravity Skills Directory** | Submit `https://github.com/yunusemrejs/antigravity-mobile` to `antigravityskills.com` | Confirm `skills/antigravity-mobile/SKILL.md` renders clean frontmatter |
 | **Antigravity Plugin** | `agy plugin install https://github.com/yunusemrejs/antigravity-mobile` | Side pane opens `Mobile Control` with live QR code |
-| **Claude Code Marketplace** | `/plugin marketplace add yunusemrejs/antigravity-mobile` | `.claude-plugin/marketplace.json` resolves cleanly |
-| **GitHub Releases (Android APK)** | Download `antigravity-mobile-v1.0.0-debug.apk` from Releases | Verify `sha256sum -c SHA256SUMS.txt` and test QR scan on Android device |
+| **1-Line Remote Script** | `curl -fsSL https://raw.githubusercontent.com/yunusemrejs/antigravity-mobile/main/scripts/install.sh \| bash` | Installs runtime bundle cleanly with zero `node_modules` |
+| **GitHub Releases (Android APK)** | Download `antigravity-mobile-v1.0.1-debug.apk` from Releases | Verify `sha256sum -c SHA256SUMS.txt` and test QR scan on Android device |
 
 ---
 
@@ -133,6 +130,6 @@ After `main` is pushed publicly, confirm raw endpoints return HTTP `200`:
 
 Confirm `README.md` retains:
 - Answer-first TL;DR within the top 150 words
-- 4 structured comparison tables (Feature Parity, 9 Harnesses, Connectivity/Security, PWA vs Native Android)
+- Structured comparison tables (Feature Parity, Antigravity Install Paths, Connectivity/Security, PWA vs Native Android)
 - 8 concise FAQ answers targeting high-intent developer queries
 - Exact canonical GitHub URL (`https://github.com/yunusemrejs/antigravity-mobile`) and author attribution (`Yunus Emre Kara`, MIT 2026)

@@ -8,7 +8,7 @@
 - **License:** MIT (`Copyright (c) 2026 Yunus Emre Kara`)
 - **Runtime Requirement:** Node.js `>=18.0.0` (zero runtime npm dependencies)
 
-> **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Anthropic PBC, OpenAI, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", "Claude", "Codex", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
+> **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
 
 ---
 
@@ -50,12 +50,12 @@ Antigravity IDE UI
 
 ---
 
-## 3. Distribution & Installation Commands
+## 3. Installation & CLI Commands (Google Antigravity)
 
-1. **Universal npm CLI (9 harnesses):**
+1. **Antigravity Mobile npm CLI:**
    ```bash
-   npx antigravity-mobile install [--target auto|all|antigravity|claude|codex|opencode|cursor|windsurf|gemini|copilot|agents] [--scope project|global] [--mode copy|symlink] [--force] [--dry-run]
-   npx antigravity-mobile uninstall [--target auto|all|...] [--scope project|global] [--dry-run]
+   npx antigravity-mobile install [--scope global|project] [--mode copy|symlink] [--force] [--dry-run]
+   npx antigravity-mobile uninstall [--scope global|project] [--dry-run]
    npx antigravity-mobile detect
    npx antigravity-mobile doctor [--port 18765]
    npx antigravity-mobile pair [--lan|--tunnel|--local] [--port 18765]
@@ -64,11 +64,7 @@ Antigravity IDE UI
    npx antigravity-mobile devices [--all]
    npx antigravity-mobile revoke <device-id>
    ```
-2. **skills.sh:**
-   ```bash
-   npx skills add yunusemrejs/antigravity-mobile
-   ```
-3. **Antigravity Plugin (1-Line Remote Installer or CLI):**
+2. **Antigravity Plugin (1-Line Remote Installer or CLI):**
    ```bash
    curl -fsSL https://raw.githubusercontent.com/yunusemrejs/antigravity-mobile/main/scripts/install.sh | bash
    # Or via Antigravity CLI:
@@ -76,24 +72,13 @@ Antigravity IDE UI
    # Or from git checkout:
    ./scripts/install.sh
    ```
-4. **Claude Code Marketplace:**
-   ```text
-   /plugin marketplace add yunusemrejs/antigravity-mobile
-   ```
 
-### 9 Supported Harnesses & Target Paths
+### Antigravity Target Paths
 
-| Harness | `--target` | Global Path | Project Path |
-| --- | --- | --- | --- |
-| Google Antigravity | `antigravity` | `~/.gemini/config/plugins/antigravity-mobile/` | `.antigravity/skills/` |
-| Claude Code | `claude` | `~/.claude/skills/` | `.claude/skills/` |
-| OpenAI Codex | `codex` | `~/.codex/skills/` | `.codex/skills/` |
-| OpenCode | `opencode` | `~/.config/opencode/skills/` | `.opencode/skills/` |
-| Cursor | `cursor` | `~/.cursor/skills/` | `.cursor/skills/` |
-| Windsurf | `windsurf` | `~/.codeium/windsurf/skills/` | `.windsurf/skills/` |
-| Gemini CLI | `gemini` | `~/.gemini/skills/` | `.gemini/skills/` |
-| GitHub Copilot | `copilot` | `~/.copilot/skills/` | `.github/skills/` |
-| Open `.agents/` Standard | `agents` | `~/.agents/skills/` | `.agents/skills/` |
+| Scope | Path |
+| --- | --- |
+| Global Plugin (`--scope global`) | `~/.gemini/config/plugins/antigravity-mobile/` |
+| Project Skills (`--scope project`) | `.antigravity/skills/` |
 
 ---
 
@@ -191,6 +176,6 @@ Antigravity IDE UI
 - **Diagnostic Subagent:** `agents/mobile-bridge-doctor.md`
 - **License & Third-Party Notices:** MIT License (`LICENSE`, `Copyright (c) 2026 Yunus Emre Kara`, provided "AS IS") and `THIRD_PARTY_NOTICES.md` covering `@modelcontextprotocol/ext-apps` (MIT/Apache-2.0, bundled in `ui/hub.html`), `esbuild` (MIT, build-only), and Apache-2.0 Android libraries.
 - **CI/CD Workflows (`.github/workflows/`):**
-  - `ci.yml`: Node 20/22 matrix validating `SKILL.md < 200 lines`, `npm run validate`, `npm test`, CLI dry-run install across all 9 harnesses, and `npm pack --dry-run`.
+  - `ci.yml`: Node 20/22 matrix validating `SKILL.md < 200 lines`, `npm run validate`, `npm test`, Antigravity CLI dry-run install, and `npm pack --dry-run`.
   - `release.yml`: On tag `v*`, verifies version alignment, runs validation/tests, publishes to npm with `--provenance --access public` (`id-token: write`), and creates the GitHub Release.
   - `android-apk.yml`: JDK 17 + Android SDK + Gradle 8.9 running `testDebugUnitTest` + `assembleDebug`, uploading APK + `SHA256SUMS.txt`, and attaching to `v*` GitHub Releases.

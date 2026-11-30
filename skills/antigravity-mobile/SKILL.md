@@ -40,12 +40,12 @@ Once paired, the Android client maintains an authenticated SSE stream (`/api/v1/
 - **Projects, Plugins & MCP:** Inspect workspace git status, installed plugins/skills, and trigger 1-click MCP server refreshes (`POST /api/v1/mcp/refresh`).
 - **Turn Alerts:** The `Stop` lifecycle hook posts a lightweight local alert whenever a turn completes or errors, waking the Android client over SSE.
 
-### 3. CLI & Multi-Harness Installation
+### 3. Antigravity CLI Commands
 
-The zero-dependency npm CLI (`npx antigravity-mobile`) manages pairing, daemon mode, diagnostics, and cross-harness installation (Antigravity, Claude Code, Codex, OpenCode, Cursor, Windsurf, Gemini CLI, GitHub Copilot, and `.agents/`):
+The zero-dependency npm CLI (`npx antigravity-mobile`) installs the Google Antigravity plugin and manages pairing, daemon mode, diagnostics, and paired devices:
 
 ```bash
-npx antigravity-mobile install --target auto --scope global
+npx antigravity-mobile install
 npx antigravity-mobile pair --lan
 npx antigravity-mobile pair --tunnel
 npx antigravity-mobile doctor

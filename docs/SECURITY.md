@@ -2,7 +2,7 @@
 
 **Antigravity Mobile** (`yunusemrejs/antigravity-mobile`) is a 100% local-first open-source remote controller. There is **no SaaS account**, **no author-operated cloud relay**, **no analytics**, and **no external telemetry**.
 
-> **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Anthropic PBC, OpenAI, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", "Claude", "Codex", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
+> **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
 
 ---
 

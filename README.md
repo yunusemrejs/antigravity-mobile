@@ -14,12 +14,12 @@
 
 **TL;DR:** **Antigravity Mobile** lets you pair any Android phone with **Google Antigravity IDE** in one QR scan directly from Antigravity's Side Pane—using either the zero-install Android PWA or the native Kotlin Jetpack Compose companion app (100% OSI-clean Apache-2.0 stack). Monitor live sessions, dispatch follow-up prompts, steer agent swarms and subagents, inspect workspace Git status, manage plugins and MCP servers, and receive real-time turn alerts over opt-in Wi-Fi LAN or 4G/5G Cloudflare Quick Tunnel with **zero cloud accounts**, **zero telemetry**, and **zero runtime npm dependencies**.
 
-> **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Anthropic PBC, OpenAI, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", "Claude", "Codex", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
+> **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
 
 ## 1-Command Install
 
 ```bash
-# Universal CLI — auto-detects & installs across 9 AI coding harnesses
+# Install the Antigravity Mobile plugin & CLI via npm
 npx -y antigravity-mobile install
 
 # Or zero-npm 1-line Antigravity Plugin + CLI installer
@@ -35,9 +35,9 @@ npx -y antigravity-mobile pair --tunnel   # 4G/5G anywhere via opt-in Cloudflare
 
 ---
 
-## 30-Second Quick Start (All 4 Distribution Channels)
+## 30-Second Quick Start (Google Antigravity)
 
-### 1. Universal CLI (Auto-Detects 9 AI Coding Harnesses)
+### 1. npm CLI (Plugin + Bridge + QR Pairing)
 
 ```bash
 npx -y antigravity-mobile install
@@ -46,13 +46,7 @@ npx -y antigravity-mobile pair --lan        # Opt-in same Wi-Fi LAN (prints scan
 npx -y antigravity-mobile pair --tunnel     # Starts ephemeral HTTPS tunnel + QR
 ```
 
-### 2. `skills.sh` Ecosystem
-
-```bash
-npx skills add yunusemrejs/antigravity-mobile
-```
-
-### 3. Google Antigravity Plugin (Includes Live Side Pane QR Control Hub)
+### 2. Google Antigravity Plugin (Includes Live Side Pane QR Control Hub)
 
 ```bash
 # 1-line remote installer (runtime-only zero-node_modules bundle)
@@ -70,12 +64,6 @@ cd antigravity-mobile && ./scripts/install.sh
 ```
 
 Then ask Antigravity: *"Open Mobile Control and generate a QR code for my Android phone."*
-
-### 4. Claude Code Marketplace + Android QR Scan
-
-```text
-/plugin marketplace add yunusemrejs/antigravity-mobile
-```
 
 **On Android:**
 - **Instant PWA (0 MB install):** Point your Android camera at the QR code -> Chrome opens `#pair=...`, auto-exchanges the single-use code, strips the URL fragment, and lands straight on your live dashboard. Tap **Add to Home screen** for full-screen mode.
@@ -143,31 +131,22 @@ flowchart LR
 | Capability | Antigravity Desktop | Android Mobile (PWA & Native App) | Underlying Bridge Mechanism |
 | --- | --- | --- | --- |
 | **Sessions & Live Transcripts** | Full conversation list, transcripts, pin/star/rename/archive/delete | 3-second "Right Now" pulse hero, filters (`All`/`Running`/`Pinned`/`Starred`/`Archived`), search, crisp chat bubbles, collapsible tool-call pills, pin/star/rename/archive/confirm-delete | `ConversationService` Connect RPCs + read-only `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl` |
-| **New Sessions & Follow-Up Prompts** | Create conversations & send turns | Floating `+ New Session`, auto-growing mobile composer, 1-tap Quick Prompt chips (`Status?`, `Run tests`, `Summarize diff`, `Continue`), Project + Model (`flash`/`pro`) pills | `POST /api/v1/sessions` (`CreateConversation`) and honest linked continuation (`tags: ["mobile", "continue:<id>"]`) via `POST /api/v1/sessions/:id/prompt` (rate-limited: 20 req / 10m per device) |
+| **New Sessions, Models & Effort** | Create conversations, pick Antigravity models & effort level | Floating pill composer, real Antigravity model catalog (`Gemini 4 Neon/Hydrogen/Argon/Carbon`, `Gemini 3.8 Flash`, `Claude Opus/Sonnet 5.5`, `GPT-OSS 120B`, `Orchestrator`) + `Low / Medium / High / XHigh` Effort selector, Project picker, Quick Prompts | `GET /api/v1/models`, `POST /api/v1/sessions` (`CreateConversation`), and linked continuation (`tags: ["mobile", "continue:<id>"]`) via `POST /api/v1/sessions/:id/prompt` (rate-limited: 20 req / 10m per device) |
 | **Agent Swarms & Message Boards** | Shared swarm board, plan, worker roster | Live `plan.json` outcome thread cards, horizontal worker pills (`working`/`waiting`/`stopped`/`killed`), live `#seq` board, 1-tap `@worker` quick-mention chips | Read-only `.system_generated/swarm/{swarm.json,members.json,plan.json,board.jsonl}` parser + `GET/POST /api/v1/swarms/:id` (relays via linked conversation `tags: ["mobile", "swarm:<id>"]`, never mutating internal board files) + SSE `swarm_update` |
 | **Subagents & Workers** | Nested subagent / worker execution | Dedicated **Agents** view showing parent session, role, status, model, and current focus | `GET /api/v1/agents` aggregated from conversations & swarm rosters |
-| **Projects & Git Telemetry** | Open workspaces and Git state | Workspace list with Git branch, clean/dirty badge, last commit, session count, and 1-tap **New Session in Project** | `GET /api/v1/projects` (bounded-timeout `git` inspection) |
+| **Projects & File-by-File Git Diffs** | Open workspaces, Git status & Files Changed panel | Project workspace folders with Git branch, clean/dirty badge, **Files Changed** file-by-file list (`M`/`A`/`D`/`R`/`?`, `+add/-del`), horizontal-scrolling color-coded unified diffs with line numbers & `.env` secret lock | `GET /api/v1/projects`, `GET /api/v1/projects/diff`, `GET /api/v1/sessions/:id/diff` (strict known-workspace containment, symlink checks, secret redaction) |
 | **Plugins & Skills** | Installed plugins & skills inventory | Live list of discovered Antigravity plugins, versions, and bundled skills | Documented `LanguageServerService/GetAllPlugins` (plus read-only `~/.gemini/config/` fallback) via `GET /api/v1/plugins` |
 | **MCP Servers** | Configured MCP servers & tool counts | Live server inventory, tool schema counts, + 1-tap **Refresh MCP Servers** button | Read-only `~/.gemini/config/mcp_config.json`, plugin `mcp_config.json`, & `~/.gemini/antigravity/mcp/` schemas via `GET /api/v1/mcp` + documented `RefreshMcpServers` via `POST /api/v1/mcp/refresh` |
 | **Live Turn & Error Alerts** | Desktop focus / pane updates | Real-time SSE alerts, Android `NotificationChannel` (APK) / Web Notifications (PWA), plus `agm_notify_phone` | `hooks/stop.mjs` loopback POST (`x-agm-internal-secret`) to `/api/v1/internal/notify` -> SSE `alert` |
 
 ---
 
-## 9 Supported Harnesses, Install Commands & Directory Paths
+## Antigravity Install Paths
 
-| Harness | Install Command | Global Directory | Project Directory |
-| --- | --- | --- | --- |
-| **Google Antigravity** | `npx antigravity-mobile install --target antigravity` | `~/.gemini/config/plugins/antigravity-mobile/` | `.antigravity/skills/` |
-| **Claude Code** | `/plugin marketplace add yunusemrejs/antigravity-mobile` or `--target claude` | `~/.claude/skills/` | `.claude/skills/` |
-| **OpenAI Codex** | `npx antigravity-mobile install --target codex` | `~/.codex/skills/` | `.codex/skills/` |
-| **OpenCode** | `npx antigravity-mobile install --target opencode` | `~/.config/opencode/skills/` | `.opencode/skills/` |
-| **Cursor** | `npx antigravity-mobile install --target cursor` | `~/.cursor/skills/` | `.cursor/skills/` |
-| **Windsurf** | `npx antigravity-mobile install --target windsurf` | `~/.codeium/windsurf/skills/` | `.windsurf/skills/` |
-| **Gemini CLI** | `npx antigravity-mobile install --target gemini` | `~/.gemini/skills/` | `.gemini/skills/` |
-| **GitHub Copilot** | `npx antigravity-mobile install --target copilot` | `~/.copilot/skills/` | `.github/skills/` |
-| **Open `.agents/` Standard** | `npx antigravity-mobile install --target agents` | `~/.agents/skills/` | `.agents/skills/` |
-
-See [docs/HARNESS_SETUP.md](./docs/HARNESS_SETUP.md) for `--scope`, `--mode symlink`, `--force`, and `--dry-run` options.
+| Scope | Command | Installed Location |
+| --- | --- | --- |
+| **Global Plugin (Recommended)** | `npx -y antigravity-mobile install` | `~/.gemini/config/plugins/antigravity-mobile/` (MCP App, hooks, skills, rules & CLI) |
+| **Project Skills Only** | `npx -y antigravity-mobile install --scope project` | `.antigravity/skills/` |
 
 ---
 
@@ -224,11 +203,11 @@ Step-by-step setup and Gradle build commands: [docs/ANDROID_SETUP.md](./docs/AND
 | `agm_notify_phone` | Model | Pushes a real-time SSE alert (`info` / `success` / `warning` / `error`) to connected phones |
 | `agm_app_snapshot` / `agm_app_action` | App-only (`visibility: ["app"]`) | Drives interactive QR regeneration, tunnel toggle, bridge lifecycle, revoke, and test alerts in `ui/hub.html` |
 
-### Universal CLI (`npx antigravity-mobile`)
+### Antigravity Mobile CLI (`npx antigravity-mobile`)
 
 ```bash
-npx antigravity-mobile install [--target auto|all|antigravity|claude|codex|opencode|cursor|windsurf|gemini|copilot|agents] [--scope project|global] [--mode copy|symlink] [--force] [--dry-run]
-npx antigravity-mobile uninstall [--target auto|all|...] [--scope project|global] [--dry-run]
+npx antigravity-mobile install [--scope global|project] [--mode copy|symlink] [--force] [--dry-run]
+npx antigravity-mobile uninstall [--scope global|project] [--dry-run]
 npx antigravity-mobile detect
 npx antigravity-mobile doctor [--port 18765]
 npx antigravity-mobile pair [--lan|--tunnel|--local] [--port 18765]
@@ -264,17 +243,16 @@ Start with the **instant PWA**: scanning the QR code opens it immediately in And
 Yes—you can pair up to **3 personal devices** by default (configurable up to 5 max to enforce personal single-user companion use), such as a phone and a tablet. Each device receives its own `deviceId` and independent 256-bit Bearer token. If a device is lost or replaced, click **Revoke** in Antigravity's Side Pane, call `agm_revoke_device({ device_id })`, or run `npx antigravity-mobile revoke <device-id>` to invalidate its token immediately (`401 Unauthorized` on the very next call).
 
 ### 8. How do I cleanly uninstall Antigravity Mobile?
-Run `npx antigravity-mobile uninstall --target all --scope global` (or `./scripts/uninstall.sh` from a local clone) to remove the Antigravity plugin bundle (`~/.gemini/config/plugins/antigravity-mobile`) and installed harness skills. To also delete paired device hashes and local logs, remove `~/.antigravity-mobile`.
+Run `npx antigravity-mobile uninstall` (or `./scripts/uninstall.sh` from a local clone) to remove the Antigravity plugin bundle (`~/.gemini/config/plugins/antigravity-mobile`). To also delete paired device hashes and local logs, remove `~/.antigravity-mobile`.
 
 ---
 
 ## Documentation & Legal
 
 - [REST, SSE & QR Protocol Specification](./docs/PROTOCOL.md)
-- [Multi-Harness Setup Guide (9 Harnesses)](./docs/HARNESS_SETUP.md)
 - [Android Setup Guide (PWA & Native Kotlin App)](./docs/ANDROID_SETUP.md)
 - [Security Architecture, Privacy & Threat Model](./docs/SECURITY.md)
-- [Release, Distribution & GEO/SEO Checklist](./docs/RELEASE_AND_SEO_CHECKLIST.md)
+- [Release & SEO Checklist](./docs/RELEASE_AND_SEO_CHECKLIST.md)
 - [Third-Party Open-Source Notices](./THIRD_PARTY_NOTICES.md) · [Contributing Guide](./CONTRIBUTING.md) · [Changelog](./CHANGELOG.md)
 - Machine-readable AI indexes: [llms.txt](./llms.txt) · [llms-full.txt](./llms-full.txt)
 
@@ -284,7 +262,7 @@ Run `npx antigravity-mobile uninstall --target all --scope global` (or `./script
 
 Released under the [MIT License](./LICENSE) — **Copyright © 2026 Yunus Emre Kara** ([`@yunusemrejs`](https://github.com/yunusemrejs)). Provided **"AS IS"**, without warranty of any kind, express or implied, per the MIT License. See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for bundled build-time and Android open-source attributions.
 
-> **Trademark & Non-Affiliation Notice:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Anthropic PBC, OpenAI, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", "Claude", "Codex", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
+> **Trademark & Non-Affiliation Notice:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
 
 If you reference **Antigravity Mobile** in papers, benchmarks, or technical guides, please use [`CITATION.cff`](./CITATION.cff):
 

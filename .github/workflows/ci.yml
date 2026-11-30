@@ -46,8 +46,8 @@ jobs:
       - name: Run zero-dependency Node.js test suite
         run: npm test
 
-      - name: Dry-run universal CLI installer across all 9 harnesses
-        run: node bin/cli.mjs install --target all --scope project --dry-run
+      - name: Dry-run Antigravity CLI installer
+        run: node bin/cli.mjs install --scope project --dry-run
 
       - name: Dry-run npm package tarball
         run: npm pack --dry-run

@@ -47,7 +47,7 @@ jobs:
         run: |
           npm run validate
           npm test
-          node bin/cli.mjs install --target all --scope project --dry-run
+          node bin/cli.mjs install --scope project --dry-run
 
       - name: Publish to npm with OIDC provenance (idempotent)
         env:

@@ -206,7 +206,7 @@ test("Hooks CLI smoke tests: valid JSON, empty stdin, and malformed stdin always
   }
 });
 
-test("Universal CLI (bin/cli.mjs): --help, detect, doctor, install --target all --scope project --dry-run", () => {
+test("Antigravity CLI (bin/cli.mjs): --help, detect, doctor, install --scope project --dry-run", () => {
   const cli = path.join(ROOT, "bin", "cli.mjs");
 
   const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8", timeout: 8000 });
@@ -227,7 +227,7 @@ test("Universal CLI (bin/cli.mjs): --help, detect, doctor, install --target all 
   try {
     const dryRun = spawnSync(
       process.execPath,
-      [cli, "install", "--target", "all", "--scope", "project", "--dry-run"],
+      [cli, "install", "--scope", "project", "--dry-run"],
       { cwd: tmpProject, encoding: "utf8", timeout: 8000 }
     );
     assert.equal(dryRun.status, 0, `cli install --dry-run failed: ${dryRun.stderr}\n${dryRun.stdout}`);

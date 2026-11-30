@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 /**
- * Antigravity Mobile — Zero-dependency Universal CLI
+ * Antigravity Mobile — Zero-dependency Google Antigravity CLI
  *
  * Commands:
- *   install   [--target auto|all|antigravity|claude|codex|opencode|cursor|windsurf|gemini|copilot|agents]
- *             [--scope project|global] [--mode copy|symlink] [--force] [--dry-run]
- *   uninstall [--target auto|all|...] [--scope project|global] [--dry-run]
+ *   install   [--scope global|project] [--mode copy|symlink] [--force] [--dry-run]
+ *   uninstall [--scope global|project] [--dry-run]
  *   detect
  *   doctor    [--port 18765]
  *   pair      [--lan|--tunnel|--local] [--port 18765]
@@ -66,78 +65,6 @@ function getHarnesses(cwd) {
       detectBins: ["agy"],
       globalDest: path.join(HOME, ".gemini", "config", "plugins", "antigravity-mobile"),
       projectDest: path.join(cwd, ".antigravity", "skills"),
-    },
-    {
-      id: "claude",
-      label: "Claude Code",
-      kind: "skills",
-      detectPaths: [path.join(HOME, ".claude"), path.join(cwd, ".claude")],
-      detectBins: ["claude"],
-      globalDest: path.join(HOME, ".claude", "skills"),
-      projectDest: path.join(cwd, ".claude", "skills"),
-    },
-    {
-      id: "codex",
-      label: "OpenAI Codex",
-      kind: "skills",
-      detectPaths: [path.join(HOME, ".codex"), path.join(cwd, ".codex")],
-      detectBins: ["codex"],
-      globalDest: path.join(HOME, ".codex", "skills"),
-      projectDest: path.join(cwd, ".codex", "skills"),
-    },
-    {
-      id: "opencode",
-      label: "OpenCode",
-      kind: "skills",
-      detectPaths: [path.join(HOME, ".config", "opencode"), path.join(cwd, ".opencode")],
-      detectBins: ["opencode"],
-      globalDest: path.join(HOME, ".config", "opencode", "skills"),
-      projectDest: path.join(cwd, ".opencode", "skills"),
-    },
-    {
-      id: "cursor",
-      label: "Cursor",
-      kind: "skills",
-      detectPaths: [path.join(HOME, ".cursor"), path.join(cwd, ".cursor")],
-      detectBins: ["cursor"],
-      globalDest: path.join(HOME, ".cursor", "skills"),
-      projectDest: path.join(cwd, ".cursor", "skills"),
-    },
-    {
-      id: "windsurf",
-      label: "Windsurf",
-      kind: "skills",
-      detectPaths: [path.join(HOME, ".codeium", "windsurf"), path.join(cwd, ".windsurf")],
-      detectBins: ["windsurf"],
-      globalDest: path.join(HOME, ".codeium", "windsurf", "skills"),
-      projectDest: path.join(cwd, ".windsurf", "skills"),
-    },
-    {
-      id: "gemini",
-      label: "Gemini CLI",
-      kind: "skills",
-      detectPaths: [path.join(HOME, ".gemini"), path.join(cwd, ".gemini")],
-      detectBins: ["gemini"],
-      globalDest: path.join(HOME, ".gemini", "skills"),
-      projectDest: path.join(cwd, ".gemini", "skills"),
-    },
-    {
-      id: "copilot",
-      label: "GitHub Copilot",
-      kind: "skills",
-      detectPaths: [path.join(HOME, ".copilot"), path.join(cwd, ".github")],
-      detectBins: ["gh"],
-      globalDest: path.join(HOME, ".copilot", "skills"),
-      projectDest: path.join(cwd, ".github", "skills"),
-    },
-    {
-      id: "agents",
-      label: "Open .agents/ Standard",
-      kind: "skills",
-      detectPaths: [path.join(HOME, ".agents"), path.join(cwd, ".agents")],
-      detectBins: [],
-      globalDest: path.join(HOME, ".agents", "skills"),
-      projectDest: path.join(cwd, ".agents", "skills"),
     },
   ];
 }
@@ -225,12 +152,11 @@ Usage:
   antigravity-mobile <command> [options]
 
 Commands:
-  install     Install plugin/skills into detected or selected AI harnesses
-              [--target auto|all|antigravity|claude|codex|opencode|cursor|windsurf|gemini|copilot|agents]
+  install     Install the Antigravity Mobile plugin (global) or workspace skills (project)
               [--scope global|project] [--mode copy|symlink] [--force] [--dry-run]
-  uninstall   Remove installed plugin/skills from target harness(es)
-              [--target auto|all|...] [--scope global|project] [--dry-run]
-  detect      Show all 9 supported harnesses and detection/install status
+  uninstall   Remove the installed Antigravity Mobile plugin/skills
+              [--scope global|project] [--dry-run]
+  detect      Show Google Antigravity detection and plugin install status
   doctor      Run full environment, manifest, SKILL.md, binary, and Antigravity LS checks
   pair        Start bridge and print scannable ASCII QR code in terminal
               [--lan|--tunnel|--local] [--port 18765]
@@ -241,8 +167,8 @@ Commands:
   revoke      Revoke a paired device by ID: antigravity-mobile revoke <device-id>
 
 Examples:
-  npx antigravity-mobile install --target auto --scope global
-  npx antigravity-mobile install --target all --scope project --dry-run
+  npx antigravity-mobile install
+  npx antigravity-mobile install --scope project --dry-run
   npx antigravity-mobile pair --lan
   npx antigravity-mobile pair --tunnel
   npx antigravity-mobile doctor
