@@ -219,10 +219,11 @@ test("Live HTTP Bridge API: auth, all /api/v1 endpoints, path traversal, delete 
       headers: { ...authHeaders, "If-None-Match": etag },
     });
     assert.equal(ov304.status, 304, "Conditional GET with matching ETag must return 304");
+    // Verify Gzip on static /app.js (always >1KB even on clean CI runners with 0 local sessions)
     const gzCheck = await new Promise((resolve, reject) => {
       const req = http.get(
-        `${bridge.baseUrl}/api/v1/overview`,
-        { headers: { ...authHeaders, "Accept-Encoding": "gzip" } },
+        `${bridge.baseUrl}/app.js`,
+        { headers: { "Accept-Encoding": "gzip" } },
         (res) => {
           const chunks = [];
           res.on("data", (c) => chunks.push(c));
@@ -238,7 +239,7 @@ test("Live HTTP Bridge API: auth, all /api/v1 endpoints, path traversal, delete 
       req.on("error", reject);
     });
     assert.equal(gzCheck.status, 200);
-    assert.equal(gzCheck.encoding, "gzip", "/api/v1/overview (>1KB) must compress with gzip when requested");
+    assert.equal(gzCheck.encoding, "gzip", "/app.js (>1KB) must compress with gzip when requested");
     assert.ok(gzCheck.bytes > 0);
 
     // 6. DELETE /api/v1/sessions/x without X-Confirm-Delete: true -> 400 or 403
