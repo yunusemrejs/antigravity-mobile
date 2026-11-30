@@ -2597,6 +2597,249 @@ html[data-theme="light"] .icon-sun {
   color: var(--primary-fg);
 }
 
+/* ==================== FILES CHANGED & GIT DIFF VIEWER ==================== */
+.project-diff-card {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 13px;
+  border-radius: 13px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.project-diff-card:hover {
+  background: var(--bg-elev-2);
+}
+
+.project-diff-icon {
+  color: var(--accent-live);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.project-diff-card.is-dirty .project-diff-icon {
+  color: #f59e0b;
+}
+
+.project-diff-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.project-diff-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.project-diff-sub {
+  font-size: 12px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-diff {
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-sheet-head-copy {
+  min-width: 0;
+}
+
+.diff-sheet-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.diff-stats-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  padding: 0 2px 6px;
+}
+
+.diff-stat-add {
+  color: #10a37f;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.diff-stat-del {
+  color: #ef4444;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.diff-files-scroll {
+  flex: 1;
+  min-height: 160px;
+  max-height: 70dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.diff-file-card {
+  border-radius: 13px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.diff-file-head {
+  width: 100%;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  background: transparent;
+}
+
+.diff-file-head:hover {
+  background: var(--bg-elev);
+}
+
+.diff-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.diff-badge-m { background: rgba(245, 158, 11, 0.16); color: #f59e0b; }
+.diff-badge-a, .diff-badge-u { background: rgba(16, 163, 127, 0.16); color: #10a37f; }
+.diff-badge-d { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
+.diff-badge-r { background: rgba(59, 130, 246, 0.16); color: #60a5fa; }
+
+.diff-file-name-wrap {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-file-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-file-dir {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-file-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.diff-body {
+  border-top: 1px solid var(--border);
+  background: var(--code-bg, #0f0f11);
+}
+
+.diff-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.diff-toolbar-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-code-scroll {
+  overflow-x: auto;
+  padding: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.diff-line {
+  display: flex;
+  white-space: pre;
+  padding: 1px 10px;
+  min-width: max-content;
+}
+
+.diff-line-gutter {
+  color: var(--text-3);
+  opacity: 0.65;
+  user-select: none;
+  margin-right: 10px;
+  min-width: 54px;
+}
+
+.diff-line-hunk {
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+}
+
+.diff-line-add {
+  background: rgba(16, 163, 127, 0.14);
+  color: #10a37f;
+}
+
+.diff-line-del {
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+}
+
+.diff-line-ctx {
+  color: var(--text);
+}
+
+.diff-empty-note {
+  padding: 12px 14px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
 .sheet-option {
   width: 100%;
   padding: 12px 14px;

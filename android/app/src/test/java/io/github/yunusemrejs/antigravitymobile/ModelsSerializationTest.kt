@@ -377,4 +377,60 @@ class ModelsSerializationTest {
         assertEquals(listOf("low", "medium", "high", "xhigh"), overview.models.first().efforts)
         assertEquals("gemini-4-neon-high", overview.defaultModel)
     }
+
+    @Test
+    fun `deserializes WorkspaceDiffResponse and FileDiffResponse cleanly`() {
+        val listRaw = """
+            {
+              "ok": true,
+              "isGit": true,
+              "projectName": "antigravity-mobile",
+              "workspacePath": "/home/dev/antigravity-mobile",
+              "branch": "main",
+              "totalFiles": 2,
+              "totalAdditions": 14,
+              "totalDeletions": 3,
+              "files": [
+                {
+                  "path": "server/antigravity-client.mjs",
+                  "status": "M",
+                  "staged": false,
+                  "unstaged": true,
+                  "additions": 14,
+                  "deletions": 3,
+                  "binary": false,
+                  "sensitive": false
+                },
+                {
+                  "path": ".env",
+                  "status": "U",
+                  "additions": 0,
+                  "deletions": 0,
+                  "sensitive": true
+                }
+              ]
+            }
+        """.trimIndent()
+        val wsDiff = BridgeJson.decodeFromString<WorkspaceDiffResponse>(listRaw)
+        assertTrue(wsDiff.ok)
+        assertEquals("main", wsDiff.branch)
+        assertEquals(2, wsDiff.files.size)
+        assertEquals(14, wsDiff.totalAdditions)
+        assertTrue(wsDiff.files[1].sensitive)
+
+        val fileRaw = """
+            {
+              "ok": true,
+              "path": "server/antigravity-client.mjs",
+              "status": "M",
+              "additions": 14,
+              "deletions": 3,
+              "diff": "@@ -1,1 +1,1 @@\n-old\n+new\n"
+            }
+        """.trimIndent()
+        val fDiff = BridgeJson.decodeFromString<FileDiffResponse>(fileRaw)
+        assertTrue(fDiff.ok)
+        assertEquals("server/antigravity-client.mjs", fDiff.path)
+        assertTrue(fDiff.diff.contains("+new"))
+    }
 }

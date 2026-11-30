@@ -951,6 +951,19 @@ export async function startBridgeServer(options = {}) {
       return sendJson(req, res, result.status || (result.ok ? 201 : 400), result);
     }
 
+    // 8b. Session workspace file-by-file git diff: GET /api/v1/sessions/:id/diff
+    const sessDiffMatch = /^\/api\/v1\/sessions\/([^/]+)\/diff$/.exec(pathname);
+    if (method === "GET" && sessDiffMatch) {
+      const sessionId = decodeURIComponent(sessDiffMatch[1]);
+      assertSafeId(sessionId, "sessionId");
+      const relFile = urlObj.searchParams.get("file") || null;
+      const result = await client.getSessionDiff(sessionId, { file: relFile });
+      if (result.ok) {
+        return sendJsonArtifact(req, res, 200, makeJsonArtifact(result));
+      }
+      return sendJson(req, res, result.status || 404, result);
+    }
+
     // 9. Single session: GET / PATCH / DELETE /api/v1/sessions/:id
     const sessMatch = /^\/api\/v1\/sessions\/([^/]+)$/.exec(pathname);
     if (sessMatch) {
@@ -1054,7 +1067,20 @@ export async function startBridgeServer(options = {}) {
       return sendJson(req, res, result.status || 404, result);
     }
 
-    // 11. Projects & Agents (SWR 3s TTL + Gzip + ETag/304)
+    // 11. Projects, Workspace Diffs & Agents (SWR 3s TTL + Gzip + ETag/304)
+    if (method === "GET" && pathname === "/api/v1/projects/diff") {
+      const projectQuery = urlObj.searchParams.get("project") || "";
+      const relFile = urlObj.searchParams.get("file") || null;
+      if (!projectQuery.trim()) {
+        return sendJson(req, res, 400, { ok: false, error: "Query parameter 'project' is required" });
+      }
+      const result = await client.getProjectDiff(projectQuery, { file: relFile });
+      if (result.ok) {
+        return sendJsonArtifact(req, res, 200, makeJsonArtifact(result));
+      }
+      return sendJson(req, res, result.status || 404, result);
+    }
+
     if (method === "GET" && pathname === "/api/v1/projects") {
       const force = urlObj.searchParams.get("refresh") === "true";
       const { artifact, cacheStatus } = await getCachedJson(

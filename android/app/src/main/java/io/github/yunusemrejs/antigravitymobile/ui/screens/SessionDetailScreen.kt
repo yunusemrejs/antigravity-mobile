@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -162,6 +163,7 @@ fun ChatScreen(
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
     onOpenAttachedSwarm: (String) -> Unit,
+    onOpenWorkspaceDiff: () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -233,6 +235,18 @@ fun ChatScreen(
                 onNewChat = onNewChat,
                 extraActions = {
                     if (isExistingChat && session != null) {
+                        if (!session.workspacePath.isNullOrBlank()) {
+                            IconButton(
+                                onClick = onOpenWorkspaceDiff,
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Difference,
+                                    contentDescription = "Files changed",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                         Box {
                             IconButton(
                                 onClick = { showMenu = true },
@@ -249,6 +263,16 @@ fun ChatScreen(
                                 onDismissRequest = { showMenu = false },
                                 containerColor = statusColors.sidebarSurface,
                             ) {
+                                if (!session.workspacePath.isNullOrBlank()) {
+                                    DropdownMenuItem(
+                                        text = { Text("Files changed (Git diff)") },
+                                        leadingIcon = { Icon(Icons.Rounded.Difference, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            onOpenWorkspaceDiff()
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Refresh history") },
                                     leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },

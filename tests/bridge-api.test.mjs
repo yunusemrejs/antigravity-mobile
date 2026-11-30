@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -615,6 +615,75 @@ test("Root-cause #23 invariants: project session filter, >300KB intact transcrip
       "claude-opus-5-5-high",
       "Unsupported xhigh effort on claude-opus-5-5 must clamp cleanly to high"
     );
+
+    // 8. File-by-file Git diff viewer: modified + untracked + sensitive .env masking + traversal block
+    execFileSync("git", ["-C", wsPath, "init", "-q"]);
+    execFileSync("git", ["-C", wsPath, "config", "core.excludesfile", "/dev/null"]);
+    execFileSync("git", ["-C", wsPath, "config", "user.email", "dev@example.com"]);
+    execFileSync("git", ["-C", wsPath, "config", "user.name", "Dev"]);
+    fs.writeFileSync(path.join(wsPath, "app.js"), "export const v = 1;\nconsole.log(v);\n", "utf8");
+    execFileSync("git", ["-C", wsPath, "add", "app.js"]);
+    execFileSync("git", ["-C", wsPath, "commit", "-q", "-m", "initial"]);
+    // Mutate tracked file, add untracked file, add sensitive .env
+    fs.writeFileSync(path.join(wsPath, "app.js"), "export const v = 2;\nexport const ok = true;\nconsole.log(v);\n", "utf8");
+    fs.writeFileSync(path.join(wsPath, "new-helper.js"), "export function sum(a, b) {\n  return a + b;\n}\n", "utf8");
+    fs.writeFileSync(path.join(wsPath, ".env"), "API_SECRET=super-secret-value-12345\n", "utf8");
+
+    const projDiffList = await fetch(`${bridge.localUrl}/api/v1/projects/diff?project=alpha-app`, { headers: auth }).then((r) => r.json());
+    assert.equal(projDiffList.ok, true);
+    assert.equal(projDiffList.isGit, true);
+    assert.ok(projDiffList.totalFiles >= 3);
+    assertNoFloatNumbers(projDiffList, "/api/v1/projects/diff");
+    const modEntry = projDiffList.files.find((f) => f.path === "app.js");
+    const newEntry = projDiffList.files.find((f) => f.path === "new-helper.js");
+    const envEntry = projDiffList.files.find((f) => f.path === ".env");
+    assert.equal(modEntry?.status, "M");
+    assert.equal(modEntry?.additions, 2);
+    assert.equal(modEntry?.deletions, 1);
+    assert.equal(newEntry?.status, "U");
+    assert.equal(newEntry?.additions, 3);
+    assert.equal(envEntry?.sensitive, true);
+
+    // Fetch single tracked file diff via session endpoint
+    const sessFileDiff = await fetch(
+      `${bridge.localUrl}/api/v1/sessions/sess-alpha-1/diff?file=${encodeURIComponent("app.js")}`,
+      { headers: auth }
+    ).then((r) => r.json());
+    assert.equal(sessFileDiff.ok, true);
+    assert.match(sessFileDiff.diff, /-export const v = 1;/);
+    assert.match(sessFileDiff.diff, /\+export const v = 2;/);
+    assert.match(sessFileDiff.diff, /\+export const ok = true;/);
+
+    // Fetch untracked file diff
+    const newFileDiff = await fetch(
+      `${bridge.localUrl}/api/v1/projects/diff?project=alpha-app&file=${encodeURIComponent("new-helper.js")}`,
+      { headers: auth }
+    ).then((r) => r.json());
+    assert.equal(newFileDiff.ok, true);
+    assert.equal(newFileDiff.status, "U");
+    assert.match(newFileDiff.diff, /\+export function sum/);
+
+    // Sensitive .env diff must NEVER expose content
+    const envFileDiff = await fetch(
+      `${bridge.localUrl}/api/v1/projects/diff?project=alpha-app&file=${encodeURIComponent(".env")}`,
+      { headers: auth }
+    ).then((r) => r.json());
+    assert.equal(envFileDiff.ok, true);
+    assert.equal(envFileDiff.sensitive, true);
+    assert.equal(envFileDiff.diff, "");
+    assert.ok(!JSON.stringify(envFileDiff).includes("super-secret-value-12345"));
+
+    // Negative trust-boundary tests: path traversal (400) & unknown workspace (404)
+    const travRes = await fetch(
+      `${bridge.localUrl}/api/v1/projects/diff?project=alpha-app&file=${encodeURIComponent("../etc/passwd")}`,
+      { headers: auth }
+    );
+    assert.equal(travRes.status, 400);
+    const unknownProjRes = await fetch(
+      `${bridge.localUrl}/api/v1/projects/diff?project=${encodeURIComponent("/etc")}`,
+      { headers: auth }
+    );
+    assert.equal(unknownProjRes.status, 404);
   } finally {
     await bridge.close();
     await new Promise((r) => mockLs.close(r));

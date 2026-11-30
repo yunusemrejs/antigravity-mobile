@@ -35,7 +35,163 @@ const MAX_TRANSCRIPT_READ_BYTES = 196 * 1024;
 const MAX_DETAIL_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
 const MAX_BOARD_READ_BYTES = 256 * 1024;
 const GIT_TIMEOUT_MS = 800;
+const GIT_DIFF_TIMEOUT_MS = 2500;
+const MAX_DIFF_FILES = 200;
+const MAX_DIFF_BYTES = 64 * 1024;
 const PROJECTS_CACHE_TTL_MS = 15_000;
+const SENSITIVE_FILE_RE =
+  /(?:^|\/)(?:\.env(?:\.(?!example$|sample$|template$)[^/]+)?|id_(?:rsa|ed25519|ecdsa)(?:\.[^/]+)?|auth\.json|devices\.json|credentials[^/]*\.json|[^/]*secret[^/]*\.(?:json|yaml|yml|txt|env)|[^/]+\.(?:pem|key|p12|pfx|jks|keystore|token))$/i;
+
+function isSensitiveDiffPath(relPath) {
+  const norm = String(relPath || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  return SENSITIVE_FILE_RE.test(norm);
+}
+
+function validateSafeRepoRelPath(repoRoot, relPath) {
+  if (typeof relPath !== "string") return null;
+  const norm = relPath.replace(/\\/g, "/").trim();
+  if (!norm || norm.length > 512 || norm.includes("\0") || norm.startsWith("/") || norm.startsWith("-")) {
+    return null;
+  }
+  const parts = norm.split("/");
+  if (parts.some((p) => p === "" || p === "." || p === "..")) return null;
+  const resolvedRoot = fs.realpathSync(repoRoot);
+  const fullPath = path.resolve(resolvedRoot, norm);
+  if (fullPath !== resolvedRoot && !fullPath.startsWith(resolvedRoot + path.sep)) {
+    return null;
+  }
+  // If file exists on disk, verify symlink target stays inside repoRoot
+  try {
+    const realTarget = fs.realpathSync(fullPath);
+    if (realTarget !== resolvedRoot && !realTarget.startsWith(resolvedRoot + path.sep)) {
+      return null;
+    }
+  } catch {
+    // Deleted file won't exist on disk — path containment above still holds
+  }
+  return { relPath: norm, fullPath };
+}
+
+function execGitSafe(dirPath, args, { maxBuffer = 2 * 1024 * 1024, timeout = GIT_DIFF_TIMEOUT_MS } = {}) {
+  try {
+    return {
+      ok: true,
+      stdout: execFileSync("git", ["-C", dirPath, ...args], {
+        encoding: "utf8",
+        timeout,
+        maxBuffer,
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      stdout: typeof err?.stdout === "string" ? err.stdout : "",
+      stderr: typeof err?.stderr === "string" ? err.stderr : String(err?.message || ""),
+      status: err?.status ?? 1,
+    };
+  }
+}
+
+function parsePorcelainStatus(raw) {
+  const entries = [];
+  if (!raw) return entries;
+  const tokens = raw.split("\0");
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok || tok.length < 4) continue;
+    const x = tok[0];
+    const y = tok[1];
+    const filePath = tok.slice(3);
+    let oldPath = null;
+    if ((x === "R" || x === "C" || y === "R" || y === "C") && i + 1 < tokens.length) {
+      oldPath = tokens[++i] || null;
+    }
+    let status = "M";
+    if (x === "?" && y === "?") status = "U";
+    else if (x === "A" || y === "A") status = "A";
+    else if (x === "D" || y === "D") status = "D";
+    else if (x === "R" || y === "R") status = "R";
+    else if (x === "C" || y === "C") status = "A";
+    const staged = x !== " " && x !== "?";
+    const unstaged = y !== " " && y !== "?";
+    entries.push({
+      path: filePath,
+      oldPath,
+      status,
+      staged,
+      unstaged,
+      code: `${x}${y}`,
+    });
+  }
+  return entries;
+}
+
+function parseNumstatMap(raw) {
+  const map = new Map();
+  if (!raw) return map;
+  for (const line of raw.split("\n")) {
+    if (!line) continue;
+    const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
+    if (!m) continue;
+    const binary = m[1] === "-" || m[2] === "-";
+    const additions = binary ? 0 : Math.trunc(Number(m[1]) || 0);
+    const deletions = binary ? 0 : Math.trunc(Number(m[2]) || 0);
+    // Handle rename notation `{old => new}` or `old => new`
+    let p = m[3];
+    const braceRename = p.replace(/\{[^{}]* => ([^{}]*)\}/g, "$1");
+    if (braceRename !== p) p = braceRename;
+    else if (p.includes(" => ")) p = p.split(" => ").pop();
+    const prev = map.get(p) || { additions: 0, deletions: 0, binary: false };
+    map.set(p, {
+      additions: prev.additions + additions,
+      deletions: prev.deletions + deletions,
+      binary: prev.binary || binary,
+    });
+  }
+  return map;
+}
+
+function inspectUntrackedFile(fullPath, relPath, { includeDiff = false } = {}) {
+  try {
+    const st = fs.statSync(fullPath);
+    if (!st.isFile()) return { additions: 0, deletions: 0, binary: false, diff: "", truncated: false };
+    const readLen = Math.min(st.size, MAX_DIFF_BYTES);
+    const fd = fs.openSync(fullPath, "r");
+    let buf;
+    try {
+      buf = Buffer.alloc(readLen);
+      fs.readSync(fd, buf, 0, readLen, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // Check first 8KB for NUL bytes to detect binary files
+    const probeLen = Math.min(buf.length, 8192);
+    for (let i = 0; i < probeLen; i++) {
+      if (buf[i] === 0) {
+        return { additions: 0, deletions: 0, binary: true, diff: "", truncated: false };
+      }
+    }
+    const text = buf.toString("utf8");
+    const lines = text.length === 0 ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+    const truncated = st.size > MAX_DIFF_BYTES;
+    if (!includeDiff) {
+      return { additions: lines.length, deletions: 0, binary: false, diff: "", truncated };
+    }
+    const header = `diff --git a/${relPath} b/${relPath}\nnew file mode 100644\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n`;
+    const body = lines.map((l) => `+${l}`).join("\n");
+    const fullDiff = redactSecrets(header + body + (body ? "\n" : ""));
+    return {
+      additions: lines.length,
+      deletions: 0,
+      binary: false,
+      diff: fullDiff.length > MAX_DIFF_BYTES ? fullDiff.slice(0, MAX_DIFF_BYTES) : fullDiff,
+      truncated: truncated || fullDiff.length > MAX_DIFF_BYTES,
+    };
+  } catch {
+    return { additions: 0, deletions: 0, binary: false, diff: "", truncated: false };
+  }
+}
 const EFFORT_SUFFIX_RE = /^(.*)-(xhigh|high|medium|low)$/i;
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh"];
 
@@ -1993,6 +2149,242 @@ export function createAntigravityClient(options = {}) {
     };
   }
 
+  async function resolveKnownWorkspaceDir(projectQuery) {
+    const q = String(projectQuery || "").trim();
+    if (!q) return null;
+    const { projects } = await listProjects();
+    const qLower = q.toLowerCase();
+    const match = projects.find(
+      (p) =>
+        p.id === q ||
+        p.path === q ||
+        (p.projectId && p.projectId === q) ||
+        p.name.toLowerCase() === qLower
+    );
+    return match || null;
+  }
+
+  function buildWorkspaceDiff(repoRoot, projectName, { file = null } = {}) {
+    if (!repoRoot || !fs.existsSync(repoRoot)) {
+      return { ok: false, status: 404, error: "Workspace directory not found" };
+    }
+    const gitMeta = gitProbe(repoRoot);
+    if (!gitMeta.isGit) {
+      return {
+        ok: true,
+        isGit: false,
+        projectName: projectName || path.basename(repoRoot),
+        workspacePath: repoRoot,
+        branch: null,
+        totalFiles: 0,
+        totalAdditions: 0,
+        totalDeletions: 0,
+        files: [],
+      };
+    }
+
+    const hasHead = execGitSafe(repoRoot, ["rev-parse", "--verify", "HEAD"]).ok;
+
+    // Single-file unified diff mode
+    if (file && String(file).trim()) {
+      const safe = validateSafeRepoRelPath(repoRoot, String(file).trim());
+      if (!safe) {
+        return { ok: false, status: 400, error: "Invalid file path" };
+      }
+      if (isSensitiveDiffPath(safe.relPath)) {
+        return {
+          ok: true,
+          projectName: projectName || path.basename(repoRoot),
+          workspacePath: repoRoot,
+          branch: gitMeta.branch,
+          path: safe.relPath,
+          status: "M",
+          additions: 0,
+          deletions: 0,
+          binary: false,
+          sensitive: true,
+          truncated: false,
+          diff: "",
+        };
+      }
+
+      const stCheck = execGitSafe(repoRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", safe.relPath]);
+      const parsedEntry = parsePorcelainStatus(stCheck.stdout)[0] || null;
+      const status = parsedEntry?.status || "M";
+
+      if (status === "U") {
+        const untracked = inspectUntrackedFile(safe.fullPath, safe.relPath, { includeDiff: true });
+        return {
+          ok: true,
+          projectName: projectName || path.basename(repoRoot),
+          workspacePath: repoRoot,
+          branch: gitMeta.branch,
+          path: safe.relPath,
+          status: "U",
+          additions: untracked.additions,
+          deletions: 0,
+          binary: untracked.binary,
+          sensitive: false,
+          truncated: untracked.truncated,
+          diff: untracked.diff,
+        };
+      }
+
+      const diffArgs = hasHead
+        ? ["diff", "--no-color", "-U3", "HEAD", "--", safe.relPath]
+        : ["diff", "--no-color", "-U3", "--cached", "--", safe.relPath];
+      let diffRun = execGitSafe(repoRoot, diffArgs);
+      if ((!diffRun.ok || !diffRun.stdout) && !hasHead) {
+        diffRun = execGitSafe(repoRoot, ["diff", "--no-color", "-U3", "--", safe.relPath]);
+      }
+
+      const rawDiff = diffRun.stdout || "";
+      const isBinary =
+        /^Binary files .* differ$/m.test(rawDiff) || /^GIT binary patch$/m.test(rawDiff);
+      const numRun = hasHead
+        ? execGitSafe(repoRoot, ["diff", "--numstat", "HEAD", "--", safe.relPath])
+        : execGitSafe(repoRoot, ["diff", "--numstat", "--cached", "--", safe.relPath]);
+      const stats = parseNumstatMap(numRun.stdout).get(safe.relPath) || {
+        additions: 0,
+        deletions: 0,
+        binary: isBinary,
+      };
+
+      const cleanDiff = isBinary ? "" : redactSecrets(rawDiff);
+      const truncated = cleanDiff.length > MAX_DIFF_BYTES;
+      return {
+        ok: true,
+        projectName: projectName || path.basename(repoRoot),
+        workspacePath: repoRoot,
+        branch: gitMeta.branch,
+        path: safe.relPath,
+        oldPath: parsedEntry?.oldPath || null,
+        status,
+        additions: stats.additions,
+        deletions: stats.deletions,
+        binary: isBinary || stats.binary,
+        sensitive: false,
+        truncated,
+        diff: truncated ? cleanDiff.slice(0, MAX_DIFF_BYTES) : cleanDiff,
+      };
+    }
+
+    // Full workspace changed-files summary mode
+    const porcelain = execGitSafe(repoRoot, ["status", "--porcelain=v1", "-z", "-uall"]);
+    const entries = parsePorcelainStatus(porcelain.stdout);
+
+    let numstatMap = new Map();
+    if (hasHead) {
+      const ns = execGitSafe(repoRoot, ["diff", "--numstat", "HEAD"]);
+      numstatMap = parseNumstatMap(ns.stdout);
+    } else {
+      const nsStaged = execGitSafe(repoRoot, ["diff", "--numstat", "--cached"]);
+      const nsUnstaged = execGitSafe(repoRoot, ["diff", "--numstat"]);
+      numstatMap = parseNumstatMap(`${nsStaged.stdout}\n${nsUnstaged.stdout}`);
+    }
+
+    let totalAdditions = 0;
+    let totalDeletions = 0;
+    const files = [];
+
+    for (const ent of entries.slice(0, MAX_DIFF_FILES)) {
+      const sensitive = isSensitiveDiffPath(ent.path);
+      let additions = 0;
+      let deletions = 0;
+      let binary = false;
+
+      if (ent.status === "U") {
+        if (!sensitive) {
+          const safe = validateSafeRepoRelPath(repoRoot, ent.path);
+          if (safe) {
+            const info = inspectUntrackedFile(safe.fullPath, safe.relPath, { includeDiff: false });
+            additions = info.additions;
+            binary = info.binary;
+          }
+        }
+      } else {
+        const st = numstatMap.get(ent.path);
+        if (st) {
+          additions = st.additions;
+          deletions = st.deletions;
+          binary = st.binary;
+        }
+      }
+
+      totalAdditions += additions;
+      totalDeletions += deletions;
+      files.push({
+        path: ent.path,
+        oldPath: ent.oldPath || null,
+        status: ent.status,
+        staged: ent.staged,
+        unstaged: ent.unstaged,
+        additions,
+        deletions,
+        binary,
+        sensitive,
+      });
+    }
+
+    const statusRank = { M: 0, A: 1, R: 2, D: 3, U: 4 };
+    files.sort((a, b) => (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9) || a.path.localeCompare(b.path));
+
+    return {
+      ok: true,
+      isGit: true,
+      projectName: projectName || path.basename(repoRoot),
+      workspacePath: repoRoot,
+      branch: gitMeta.branch,
+      totalFiles: entries.length,
+      truncatedFiles: entries.length > MAX_DIFF_FILES,
+      totalAdditions,
+      totalDeletions,
+      files,
+    };
+  }
+
+  async function getProjectDiff(projectQuery, { file = null } = {}) {
+    const match = await resolveKnownWorkspaceDir(projectQuery);
+    if (!match || !match.path) {
+      return { ok: false, status: 404, error: `Unknown project workspace: ${projectQuery}` };
+    }
+    return buildWorkspaceDiff(match.path, match.name, { file });
+  }
+
+  async function getSessionDiff(sessionId, { file = null } = {}) {
+    assertSafeId(sessionId, "sessionId");
+    const detail = await getSessionDetail(sessionId, { maxEvents: 4 });
+    if (!detail.ok || !detail.session) {
+      return { ok: false, status: detail.status || 404, error: detail.error || "Session not found" };
+    }
+    const wsPath = detail.session.workspacePath;
+    if (!wsPath) {
+      return {
+        ok: true,
+        isGit: false,
+        projectName: detail.session.projectName || "general",
+        workspacePath: "",
+        branch: null,
+        totalFiles: 0,
+        totalAdditions: 0,
+        totalDeletions: 0,
+        files: [],
+      };
+    }
+    // Enforce workspace stays inside user home directory
+    const safeHome = fs.realpathSync(homeDir);
+    let realWs = "";
+    try {
+      realWs = fs.realpathSync(wsPath);
+    } catch {
+      return { ok: false, status: 404, error: "Session workspace directory not found" };
+    }
+    if (!realWs.startsWith(safeHome + path.sep)) {
+      return { ok: false, status: 403, error: "Workspace outside user home directory" };
+    }
+    return buildWorkspaceDiff(realWs, detail.session.projectName || path.basename(realWs), { file });
+  }
+
   return {
     getLsConfigured: () => Boolean(getLsEndpoint()),
     getLastLsReachable: () => lastLsReachable,
@@ -2001,6 +2393,7 @@ export function createAntigravityClient(options = {}) {
     listModels,
     listSessions,
     getSessionDetail,
+    getSessionDiff,
     createSession,
     updateSession,
     deleteSession,
@@ -2009,6 +2402,7 @@ export function createAntigravityClient(options = {}) {
     getSwarmDetail,
     postSwarmMessage,
     listProjects,
+    getProjectDiff,
     listAgents,
     listPlugins,
     listMcpServers,

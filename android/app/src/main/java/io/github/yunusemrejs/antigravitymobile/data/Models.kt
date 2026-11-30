@@ -460,6 +460,55 @@ data class ProjectsResponse(
 
 @Immutable
 @Serializable
+data class DiffFileSummary(
+    val path: String,
+    val oldPath: String? = null,
+    val status: String = "M",
+    val staged: Boolean = false,
+    val unstaged: Boolean = false,
+    val additions: Int = 0,
+    val deletions: Int = 0,
+    val binary: Boolean = false,
+    val sensitive: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class WorkspaceDiffResponse(
+    val ok: Boolean = true,
+    val isGit: Boolean = true,
+    val projectName: String = "",
+    val workspacePath: String = "",
+    val branch: String? = null,
+    val totalFiles: Int = 0,
+    val truncatedFiles: Boolean = false,
+    val totalAdditions: Int = 0,
+    val totalDeletions: Int = 0,
+    val files: List<DiffFileSummary> = emptyList(),
+    val error: String? = null,
+)
+
+@Immutable
+@Serializable
+data class FileDiffResponse(
+    val ok: Boolean = true,
+    val projectName: String = "",
+    val workspacePath: String = "",
+    val branch: String? = null,
+    val path: String = "",
+    val oldPath: String? = null,
+    val status: String = "M",
+    val additions: Int = 0,
+    val deletions: Int = 0,
+    val binary: Boolean = false,
+    val sensitive: Boolean = false,
+    val truncated: Boolean = false,
+    val diff: String = "",
+    val error: String? = null,
+)
+
+@Immutable
+@Serializable
 data class AgentInfo(
     val id: String,
     val name: String,

@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yunusemrejs.antigravitymobile.service.AntigravityMonitorService
 import io.github.yunusemrejs.antigravitymobile.ui.components.ChatSidebarSheet
 import io.github.yunusemrejs.antigravitymobile.ui.components.ModelPickerBottomSheet
+import io.github.yunusemrejs.antigravitymobile.ui.components.WorkspaceDiffBottomSheet
 import io.github.yunusemrejs.antigravitymobile.ui.screens.AgentsScreen
 import io.github.yunusemrejs.antigravitymobile.ui.screens.ChatScreen
 import io.github.yunusemrejs.antigravitymobile.ui.screens.ControlScreen
@@ -264,6 +265,14 @@ private fun AntigravityChatRootShell(
                         }
                     },
                     onOpenAttachedSwarm = viewModel::openSwarmFromSession,
+                    onOpenWorkspaceDiff = {
+                        if (activeSessionId != null) {
+                            val title = uiState.selectedSessionDetail?.session?.projectName
+                                ?: uiState.selectedSessionDetail?.session?.title
+                                ?: "Workspace"
+                            viewModel.openSessionDiff(activeSessionId, title)
+                        }
+                    },
                     snackbarHost = sharedSnackbarHost,
                 )
             }
@@ -282,6 +291,7 @@ private fun AntigravityChatRootShell(
                         hasUnreadAlerts = hasUnreadAlerts,
                         onOpenMenu = ::openDrawer,
                         onRefresh = { viewModel.openProject(activeProject) },
+                        onOpenDiff = { viewModel.openProjectDiff(activeProject) },
                         onSelectModel = viewModel::setSelectedModel,
                         onStartProjectChat = { prompt, model ->
                             viewModel.createSession(
@@ -378,6 +388,21 @@ private fun AntigravityChatRootShell(
             overview = uiState.overview,
             onSelectModel = viewModel::setSelectedModel,
             onDismiss = { showModelPicker = false },
+        )
+    }
+
+    if (uiState.diffSheetVisible) {
+        WorkspaceDiffBottomSheet(
+            title = uiState.diffTitle,
+            diffSummary = uiState.workspaceDiff,
+            isLoadingList = uiState.isLoadingDiff,
+            errorMessage = uiState.diffError,
+            expandedFiles = uiState.expandedDiffFiles,
+            fileDiffCache = uiState.fileDiffCache,
+            loadingFiles = uiState.loadingDiffFiles,
+            onToggleFile = viewModel::toggleDiffFile,
+            onRefresh = viewModel::refreshWorkspaceDiff,
+            onDismiss = viewModel::closeDiffViewer,
         )
     }
 }

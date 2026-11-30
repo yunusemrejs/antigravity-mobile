@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Updated the centered top-bar pill to display the active model and effort (e.g. `Gemini 4 Neon · High ▾`).
 - **Home Screen 2×2 Quick Prompt Card Alignment (`SessionDetailScreen.kt`, `mobile-web/styles.css`):**
   - Enforced equal-height aligned rows (`IntrinsicSize.Min` + `fillMaxHeight()` + fixed 2-line subtitle height on Android; `grid-auto-rows: 1fr` + `height: 100%` in PWA) so all four starter prompt cards align symmetrically across both rows.
+- **File-by-File Git Diff Viewer (`server/`, `android/`, `mobile-web/`):**
+  - Added `GET /api/v1/projects/diff` and `GET /api/v1/sessions/:id/diff` supporting changed-file summaries (`M/A/D/R/U`, `+additions`/`-deletions`, staged/unstaged, untracked new-file previews) and lazy per-file unified diffs (`?file=<relPath>`), with strict known-workspace containment, symlink escape checks, sensitive credential/`.env` content masking, secret redaction, and 64 KB truncation bounds.
+  - Added native Compose `WorkspaceDiffBottomSheet` and PWA `#modal-diff-sheet` accessible in 1 tap from Project Workspaces and active Chats, with horizontal-scrolling color-coded unified diffs, old/new line numbers, and Copy Diff action.
 
 ### Fixed
 - **macOS APFS Floating-Point `mtimeMs` Crash in Native Android Client:** Node.js `fs.statSync().mtimeMs` returns sub-millisecond floating-point numbers on APFS (for example `1795998623021.0103`), which caused strict Kotlin `kotlinx.serialization` `Long` deserialization to fail at `$.swarm.mtimeMs` when opening swarm-backed sessions, swarms, or overview payloads.

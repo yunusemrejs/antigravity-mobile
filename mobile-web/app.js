@@ -2365,6 +2365,18 @@ function renderProjectHeader(project, countOverride = null) {
 
   const input = $('project-composer-input');
   if (input) input.placeholder = `New chat in ${project.name}…`;
+
+  const diffBtn = $('btn-project-diff');
+  if (diffBtn) {
+    diffBtn.hidden = !project.isGit;
+    diffBtn.classList.toggle('is-dirty', Boolean(project.dirty));
+    const subEl = $('project-diff-sub');
+    if (subEl) {
+      subEl.textContent = project.dirty
+        ? `${Math.max(1, project.dirtyCount || 1)} changed file${(project.dirtyCount || 1) === 1 ? '' : 's'} · tap to inspect diff`
+        : 'Working tree clean · tap to check';
+    }
+  }
 }
 
 async function openProjectWorkspace(project) {
@@ -2971,6 +2983,8 @@ function openSessionOverflowMenu() {
   const attachedSwarmId = findAttachedSwarmId(detail);
   const swarmBtn = $('menu-open-swarm');
   if (swarmBtn) swarmBtn.hidden = !attachedSwarmId;
+  const diffBtn = $('menu-open-diff');
+  if (diffBtn) diffBtn.hidden = !detail.workspacePath;
 
   $('menu-pin-label').textContent = detail.pinned ? 'Unpin Chat' : 'Pin Chat';
   $('menu-star-label').textContent = detail.starred ? 'Remove Star' : 'Star Chat';
@@ -2983,6 +2997,14 @@ async function handleSessionAction(action) {
   const detail = state.openSessionDetail;
   if (!detail?.id) return;
   closeModal('modal-session-menu');
+
+  if (action === 'diff') {
+    openWorkspaceDiffSheet({
+      sessionId: detail.id,
+      title: detail.project || detail.title || 'Workspace',
+    });
+    return;
+  }
 
   if (action === 'swarm') {
     const swId = findAttachedSwarmId(detail);
@@ -3326,8 +3348,207 @@ function closeModal(id) {
   if (el) el.hidden = true;
 }
 
+/* ==================== FILES CHANGED & GIT DIFF SHEET ==================== */
+const diffSheetState = {
+  projectQuery: '',
+  sessionId: '',
+  title: '',
+  summary: null,
+  expanded: new Set(),
+  fileCache: new Map(),
+  loadingFiles: new Set(),
+};
+
+function parseUnifiedDiffLines(rawDiff) {
+  if (!rawDiff) return [];
+  const out = [];
+  let oldNum = 0;
+  let newNum = 0;
+  let inHunk = false;
+  const hunkRe = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+  for (const line of String(rawDiff).replace(/\r\n/g, '\n').split('\n')) {
+    if (
+      line.startsWith('diff --git ') ||
+      line.startsWith('index ') ||
+      line.startsWith('new file mode') ||
+      line.startsWith('deleted file mode') ||
+      line.startsWith('--- ') ||
+      line.startsWith('+++ ')
+    ) {
+      continue;
+    }
+    const hm = hunkRe.exec(line);
+    if (hm) {
+      oldNum = Number(hm[1]) || 1;
+      newNum = Number(hm[2]) || 1;
+      inHunk = true;
+      out.push({ kind: 'hunk', gutter: '  ··  ', text: line });
+      continue;
+    }
+    if (!inHunk) continue;
+    if (line.startsWith('+')) {
+      out.push({ kind: 'add', gutter: `    ${String(newNum++).padStart(3)}`, text: line });
+    } else if (line.startsWith('-')) {
+      out.push({ kind: 'del', gutter: `${String(oldNum++).padStart(3)}    `, text: line });
+    } else if (line.startsWith(' ')) {
+      out.push({ kind: 'ctx', gutter: `${String(oldNum++).padStart(3)} ${String(newNum++).padStart(3)}`, text: line });
+    } else if (line) {
+      out.push({ kind: 'ctx', gutter: '       ', text: line });
+    }
+  }
+  return out;
+}
+
+function renderDiffSheet() {
+  const summary = diffSheetState.summary;
+  const subEl = $('diff-sheet-sub');
+  const statsEl = $('diff-sheet-stats');
+  const listEl = $('diff-files-list');
+  if (!listEl) return;
+
+  if (subEl) {
+    const repo = summary?.projectName || diffSheetState.title || 'Workspace';
+    subEl.textContent = summary?.branch ? `${repo} · ${summary.branch}` : repo;
+  }
+
+  if (statsEl) {
+    if (summary?.isGit && summary.totalFiles > 0) {
+      statsEl.hidden = false;
+      statsEl.innerHTML = `<span>${esc(summary.totalFiles)} file${summary.totalFiles === 1 ? '' : 's'}</span><span class="diff-stat-add">+${esc(summary.totalAdditions)}</span><span class="diff-stat-del">-${esc(summary.totalDeletions)}</span>`;
+    } else {
+      statsEl.hidden = true;
+    }
+  }
+
+  if (!summary) {
+    listEl.innerHTML = '<div class="diff-empty-note">Loading changed files…</div>';
+    return;
+  }
+  if (!summary.isGit) {
+    listEl.innerHTML = '<div class="diff-empty-note">This workspace is not a Git repository.</div>';
+    return;
+  }
+  if (!summary.files || summary.files.length === 0) {
+    listEl.innerHTML = '<div class="diff-empty-note">Working tree clean — no uncommitted changes.</div>';
+    return;
+  }
+
+  listEl.innerHTML = summary.files
+    .map((f) => {
+      const expanded = diffSheetState.expanded.has(f.path);
+      const cached = diffSheetState.fileCache.get(f.path);
+      const loading = diffSheetState.loadingFiles.has(f.path);
+      const stLower = String(f.status || 'M').toLowerCase();
+      const badgeTxt = stLower === 'u' ? '?' : String(f.status || 'M').toUpperCase();
+      const slashIdx = f.path.lastIndexOf('/');
+      const dirPart = slashIdx > 0 ? f.path.slice(0, slashIdx + 1) : '';
+      const namePart = slashIdx >= 0 ? f.path.slice(slashIdx + 1) : f.path;
+      const statsHtml = f.sensitive
+        ? '<span class="sheet-effort-hint">Locked</span>'
+        : f.binary
+          ? '<span class="sheet-effort-hint">BIN</span>'
+          : `${f.additions > 0 ? `<span class="diff-stat-add">+${esc(f.additions)}</span>` : ''}${f.deletions > 0 ? `<span class="diff-stat-del">-${esc(f.deletions)}</span>` : ''}`;
+
+      let bodyHtml = '';
+      if (expanded) {
+        if (loading && !cached) {
+          bodyHtml = '<div class="diff-body"><div class="diff-empty-note">Loading diff…</div></div>';
+        } else if (f.sensitive || cached?.sensitive) {
+          bodyHtml = '<div class="diff-body"><div class="diff-empty-note">Diff hidden for security (sensitive credential or .env file).</div></div>';
+        } else if (f.binary || cached?.binary) {
+          bodyHtml = '<div class="diff-body"><div class="diff-empty-note">Binary file — text diff preview unavailable.</div></div>';
+        } else if (cached && !cached.ok) {
+          bodyHtml = `<div class="diff-body"><div class="diff-empty-note">${esc(cached.error || 'Failed to load diff.')}</div></div>`;
+        } else {
+          const parsed = parseUnifiedDiffLines(cached?.diff || '');
+          const linesHtml = parsed.length
+            ? parsed
+                .map(
+                  (ln) =>
+                    `<div class="diff-line diff-line-${ln.kind}"><span class="diff-line-gutter">${esc(ln.gutter)}</span><span>${esc(ln.text)}</span></div>`
+                )
+                .join('')
+            : '<div class="diff-empty-note">No textual diff hunks.</div>';
+          bodyHtml = `<div class="diff-body">
+            <div class="diff-toolbar">
+              <span class="diff-toolbar-path">${esc(f.path)}</span>
+              ${cached?.diff ? `<button type="button" class="btn btn-ghost btn-xs" data-copy-diff="${esc(f.path)}">Copy</button>` : ''}
+            </div>
+            <div class="diff-code-scroll">${linesHtml}</div>
+            ${cached?.truncated ? '<div class="diff-empty-note">Diff truncated at 64 KB.</div>' : ''}
+          </div>`;
+        }
+      }
+
+      return `<div class="diff-file-card">
+        <button type="button" class="diff-file-head" data-toggle-diff-file="${esc(f.path)}">
+          <span class="diff-badge diff-badge-${esc(stLower)}">${esc(badgeTxt)}</span>
+          <span class="diff-file-name-wrap">
+            <span class="diff-file-name">${esc(namePart)}</span>
+            ${dirPart ? `<span class="diff-file-dir">${esc(dirPart)}</span>` : ''}
+          </span>
+          <span class="diff-file-stats">${statsHtml}</span>
+          <span class="row-chevron" aria-hidden="true">${expanded ? '▾' : '›'}</span>
+        </button>
+        ${bodyHtml}
+      </div>`;
+    })
+    .join('');
+}
+
+async function fetchDiffEndpoint(relFile = '') {
+  if (diffSheetState.projectQuery) {
+    const qs = new URLSearchParams({ project: diffSheetState.projectQuery });
+    if (relFile) qs.set('file', relFile);
+    return apiFetch(`/api/v1/projects/diff?${qs.toString()}`, { skipEtag: true });
+  }
+  const qs = relFile ? `?file=${encodeURIComponent(relFile)}` : '';
+  return apiFetch(`/api/v1/sessions/${encodeURIComponent(diffSheetState.sessionId)}/diff${qs}`, { skipEtag: true });
+}
+
+async function openWorkspaceDiffSheet({ projectQuery = '', sessionId = '', title = 'Workspace' } = {}) {
+  diffSheetState.projectQuery = projectQuery;
+  diffSheetState.sessionId = sessionId;
+  diffSheetState.title = title;
+  diffSheetState.summary = null;
+  diffSheetState.expanded.clear();
+  diffSheetState.fileCache.clear();
+  diffSheetState.loadingFiles.clear();
+  renderDiffSheet();
+  openModal('modal-diff-sheet');
+  try {
+    diffSheetState.summary = await fetchDiffEndpoint();
+    renderDiffSheet();
+  } catch (err) {
+    const listEl = $('diff-files-list');
+    if (listEl) listEl.innerHTML = `<div class="diff-empty-note">${esc(err.message || 'Unable to load changes.')}</div>`;
+  }
+}
+
+async function toggleDiffFileRow(relPath) {
+  if (diffSheetState.expanded.has(relPath)) {
+    diffSheetState.expanded.delete(relPath);
+    renderDiffSheet();
+    return;
+  }
+  diffSheetState.expanded.add(relPath);
+  if (!diffSheetState.fileCache.has(relPath) && !diffSheetState.loadingFiles.has(relPath)) {
+    diffSheetState.loadingFiles.add(relPath);
+    renderDiffSheet();
+    try {
+      const res = await fetchDiffEndpoint(relPath);
+      diffSheetState.fileCache.set(relPath, res);
+    } catch (err) {
+      diffSheetState.fileCache.set(relPath, { ok: false, path: relPath, error: err.message || 'Failed to load diff' });
+    } finally {
+      diffSheetState.loadingFiles.delete(relPath);
+    }
+  }
+  renderDiffSheet();
+}
+
 function closeAllModals() {
-  for (const id of ['modal-model-sheet', 'modal-composer-sheet', 'modal-session-menu', 'modal-rename', 'modal-confirm']) {
+  for (const id of ['modal-model-sheet', 'modal-composer-sheet', 'modal-session-menu', 'modal-diff-sheet', 'modal-rename', 'modal-confirm']) {
     closeModal(id);
   }
   stopCameraScanner();
@@ -3691,8 +3912,41 @@ function bindEvents() {
     showToast('Alerts marked read', 'info', 1500);
   });
 
-  // Model & effort picker clicks (stay open inside modal so users can combine model + effort smoothly)
+  $('btn-project-diff')?.addEventListener('click', () => {
+    if (!state.openProject) return;
+    openWorkspaceDiffSheet({
+      projectQuery: state.openProject.path || state.openProject.name,
+      title: state.openProject.name,
+    });
+  });
+
+  $('btn-diff-refresh')?.addEventListener('click', () => {
+    openWorkspaceDiffSheet({
+      projectQuery: diffSheetState.projectQuery,
+      sessionId: diffSheetState.sessionId,
+      title: diffSheetState.title,
+    });
+  });
+
+  // Model & effort picker + diff viewer clicks
   document.addEventListener('click', (e) => {
+    const diffToggleBtn = e.target.closest('[data-toggle-diff-file]');
+    if (diffToggleBtn) {
+      toggleDiffFileRow(diffToggleBtn.dataset.toggleDiffFile);
+      return;
+    }
+
+    const copyDiffBtn = e.target.closest('[data-copy-diff]');
+    if (copyDiffBtn) {
+      const rawDiff = diffSheetState.fileCache.get(copyDiffBtn.dataset.copyDiff)?.diff || '';
+      if (rawDiff) {
+        copyTextToClipboard(rawDiff).then((ok) => {
+          if (ok) flashCopiedButton(copyDiffBtn, copyDiffBtn);
+        });
+      }
+      return;
+    }
+
     const effortBtn = e.target.closest('[data-pick-effort]');
     if (effortBtn) {
       setSelectedEffort(effortBtn.dataset.pickEffort);

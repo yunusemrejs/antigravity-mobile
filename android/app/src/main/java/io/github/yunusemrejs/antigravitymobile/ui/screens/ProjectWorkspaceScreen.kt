@@ -1,5 +1,6 @@
 package io.github.yunusemrejs.antigravitymobile.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,6 +68,7 @@ fun ProjectWorkspaceScreen(
     hasUnreadAlerts: Boolean,
     onOpenMenu: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenDiff: () -> Unit = {},
     onSelectModel: (String) -> Unit,
     onStartProjectChat: (prompt: String, model: String) -> Unit,
     onOpenSession: (String) -> Unit,
@@ -99,6 +103,15 @@ fun ProjectWorkspaceScreen(
                 },
                 onOpenMenu = onOpenMenu,
                 extraActions = {
+                    if (project.isGit) {
+                        IconButton(onClick = onOpenDiff, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Difference,
+                                contentDescription = "View changed files",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                     IconButton(onClick = onRefresh, modifier = Modifier.size(44.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
@@ -195,6 +208,56 @@ fun ProjectWorkspaceScreen(
                                         text = "$count ${if (count == 1) "chat" else "chats"}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (project.isGit) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                onClick = onOpenDiff,
+                                color = statusColors.surfaceElevated,
+                                border = BorderStroke(1.dp, statusColors.borderSubtle),
+                                shape = RoundedCornerShape(13.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Difference,
+                                        contentDescription = null,
+                                        tint = if (project.dirty) statusColors.waiting else statusColors.running,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Files Changed",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = if (project.dirty) {
+                                                "${project.dirtyCount.coerceAtLeast(1)} changed ${if (project.dirtyCount == 1) "file" else "files"} · tap to inspect diff"
+                                            } else {
+                                                "Working tree clean · tap to check"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }

@@ -9,9 +9,11 @@ import io.github.yunusemrejs.antigravitymobile.data.AgentInfo
 import io.github.yunusemrejs.antigravitymobile.data.AlertItem
 import io.github.yunusemrejs.antigravitymobile.data.BridgeApiClient
 import io.github.yunusemrejs.antigravitymobile.data.CreateSessionRequest
+import io.github.yunusemrejs.antigravitymobile.data.FileDiffResponse
 import io.github.yunusemrejs.antigravitymobile.data.McpServer
 import io.github.yunusemrejs.antigravitymobile.data.ModelCatalogEntry
 import io.github.yunusemrejs.antigravitymobile.data.Overview
+import io.github.yunusemrejs.antigravitymobile.data.WorkspaceDiffResponse
 import io.github.yunusemrejs.antigravitymobile.data.PairedDevice
 import io.github.yunusemrejs.antigravitymobile.data.PairingPayload
 import io.github.yunusemrejs.antigravitymobile.data.PairingUriParser
@@ -104,6 +106,18 @@ data class AntigravityUiState(
     val selectedProject: ProjectInfo? = null,
     val projectSessions: List<Session> = emptyList(),
     val isLoadingProjectSessions: Boolean = false,
+
+    // Workspace File-by-File Git Diff Viewer
+    val diffSheetVisible: Boolean = false,
+    val diffTitle: String = "",
+    val diffProjectQuery: String? = null,
+    val diffSessionId: String? = null,
+    val workspaceDiff: WorkspaceDiffResponse? = null,
+    val isLoadingDiff: Boolean = false,
+    val diffError: String? = null,
+    val expandedDiffFiles: Set<String> = emptySet(),
+    val fileDiffCache: Map<String, FileDiffResponse> = emptyMap(),
+    val loadingDiffFiles: Set<String> = emptySet(),
 
     // Swarms
     val swarms: List<Swarm> = emptyList(),
@@ -404,6 +418,159 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setComposerProject(project: ProjectInfo?) {
         _uiState.update { it.copy(composerProject = project) }
+    }
+
+    // -----------------------------------------------------------------------
+    // File-by-File Git Diff Viewer
+    // -----------------------------------------------------------------------
+
+    fun openProjectDiff(project: ProjectInfo) {
+        val creds = _uiState.value.credentials ?: return
+        val query = project.path.ifBlank { project.name }
+        _uiState.update {
+            it.copy(
+                diffSheetVisible = true,
+                diffTitle = project.name,
+                diffProjectQuery = query,
+                diffSessionId = null,
+                workspaceDiff = null,
+                isLoadingDiff = true,
+                diffError = null,
+                expandedDiffFiles = emptySet(),
+                fileDiffCache = emptyMap(),
+                loadingDiffFiles = emptySet(),
+            )
+        }
+        viewModelScope.launch {
+            api.getProjectDiff(creds, query)
+                .onSuccess { res ->
+                    _uiState.update { it.copy(workspaceDiff = res, isLoadingDiff = false, diffError = null) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoadingDiff = false, diffError = err.message ?: "Unable to load git changes")
+                    }
+                }
+        }
+    }
+
+    fun openSessionDiff(sessionId: String, title: String = "Workspace") {
+        val creds = _uiState.value.credentials ?: return
+        _uiState.update {
+            it.copy(
+                diffSheetVisible = true,
+                diffTitle = title,
+                diffProjectQuery = null,
+                diffSessionId = sessionId,
+                workspaceDiff = null,
+                isLoadingDiff = true,
+                diffError = null,
+                expandedDiffFiles = emptySet(),
+                fileDiffCache = emptyMap(),
+                loadingDiffFiles = emptySet(),
+            )
+        }
+        viewModelScope.launch {
+            api.getSessionDiff(creds, sessionId)
+                .onSuccess { res ->
+                    _uiState.update { it.copy(workspaceDiff = res, isLoadingDiff = false, diffError = null) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoadingDiff = false, diffError = err.message ?: "Unable to load git changes")
+                    }
+                }
+        }
+    }
+
+    fun refreshWorkspaceDiff() {
+        val st = _uiState.value
+        val creds = st.credentials ?: return
+        val projectQuery = st.diffProjectQuery
+        val sessionId = st.diffSessionId
+        if (projectQuery == null && sessionId == null) return
+
+        _uiState.update {
+            it.copy(
+                isLoadingDiff = true,
+                diffError = null,
+                fileDiffCache = emptyMap(),
+                loadingDiffFiles = emptySet(),
+            )
+        }
+        viewModelScope.launch {
+            val res = if (projectQuery != null) {
+                api.getProjectDiff(creds, projectQuery)
+            } else {
+                api.getSessionDiff(creds, sessionId!!)
+            }
+            res.onSuccess { summary ->
+                _uiState.update { it.copy(workspaceDiff = summary, isLoadingDiff = false, diffError = null) }
+                // Re-fetch any currently expanded file diffs so they stay fresh
+                val expanded = _uiState.value.expandedDiffFiles.toList()
+                for (relPath in expanded) {
+                    loadSingleFileDiff(relPath)
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isLoadingDiff = false, diffError = err.message ?: "Unable to refresh git changes")
+                }
+            }
+        }
+    }
+
+    fun toggleDiffFile(relPath: String) {
+        val currentlyExpanded = relPath in _uiState.value.expandedDiffFiles
+        if (currentlyExpanded) {
+            _uiState.update { it.copy(expandedDiffFiles = it.expandedDiffFiles - relPath) }
+            return
+        }
+        _uiState.update { it.copy(expandedDiffFiles = it.expandedDiffFiles + relPath) }
+        if (relPath !in _uiState.value.fileDiffCache && relPath !in _uiState.value.loadingDiffFiles) {
+            loadSingleFileDiff(relPath)
+        }
+    }
+
+    private fun loadSingleFileDiff(relPath: String) {
+        val st = _uiState.value
+        val creds = st.credentials ?: return
+        val projectQuery = st.diffProjectQuery
+        val sessionId = st.diffSessionId
+        if (projectQuery == null && sessionId == null) return
+
+        _uiState.update { it.copy(loadingDiffFiles = it.loadingDiffFiles + relPath) }
+        viewModelScope.launch {
+            val res = if (projectQuery != null) {
+                api.getProjectFileDiff(creds, projectQuery, relPath)
+            } else {
+                api.getSessionFileDiff(creds, sessionId!!, relPath)
+            }
+            res.onSuccess { fileDiff ->
+                _uiState.update { current ->
+                    current.copy(
+                        fileDiffCache = current.fileDiffCache + (relPath to fileDiff),
+                        loadingDiffFiles = current.loadingDiffFiles - relPath,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { current ->
+                    current.copy(
+                        fileDiffCache = current.fileDiffCache + (
+                            relPath to FileDiffResponse(
+                                ok = false,
+                                path = relPath,
+                                error = err.message ?: "Failed to load file diff",
+                            )
+                        ),
+                        loadingDiffFiles = current.loadingDiffFiles - relPath,
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeDiffViewer() {
+        _uiState.update { it.copy(diffSheetVisible = false) }
     }
 
     fun startNewChat(project: ProjectInfo? = null) {

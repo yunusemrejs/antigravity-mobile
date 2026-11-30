@@ -55,4 +55,38 @@ class ChatUiHelpersTest {
         // Orchestrator carries no effort suffix
         assertEquals("gemini-pro-orchestrator", composeModelId("gemini-pro-orchestrator", "high"))
     }
+
+    @Test
+    fun `parses unified git diff lines with accurate old and new line numbers`() {
+        val sampleDiff = """
+            diff --git a/server/app.mjs b/server/app.mjs
+            index 1111111..2222222 100644
+            --- a/server/app.mjs
+            +++ b/server/app.mjs
+            @@ -10,3 +10,4 @@ function boot() {
+             const host = "127.0.0.1";
+            -const port = 3000;
+            +const port = 18765;
+            +const ready = true;
+             return { host, port };
+        """.trimIndent()
+
+        val lines = parseUnifiedDiffLines(sampleDiff)
+        assertEquals(6, lines.size)
+        assertEquals(DiffLineKind.HUNK, lines[0].kind)
+        assertEquals(DiffLineKind.CONTEXT, lines[1].kind)
+        assertEquals(10, lines[1].oldLine)
+        assertEquals(10, lines[1].newLine)
+        assertEquals(DiffLineKind.REMOVED, lines[2].kind)
+        assertEquals(11, lines[2].oldLine)
+        assertEquals(null, lines[2].newLine)
+        assertEquals(DiffLineKind.ADDED, lines[3].kind)
+        assertEquals(null, lines[3].oldLine)
+        assertEquals(11, lines[3].newLine)
+        assertEquals(DiffLineKind.ADDED, lines[4].kind)
+        assertEquals(12, lines[4].newLine)
+        assertEquals(DiffLineKind.CONTEXT, lines[5].kind)
+        assertEquals(12, lines[5].oldLine)
+        assertEquals(13, lines[5].newLine)
+    }
 }

@@ -291,6 +291,55 @@ class BridgeApiClient(
             token = credentials.token,
         )
 
+    suspend fun getProjectDiff(
+        credentials: StoredCredentials,
+        project: String,
+    ): Result<WorkspaceDiffResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/projects/diff",
+            queryParams = mapOf("project" to project),
+            token = credentials.token,
+        )
+
+    suspend fun getProjectFileDiff(
+        credentials: StoredCredentials,
+        project: String,
+        file: String,
+    ): Result<FileDiffResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/projects/diff",
+            queryParams = mapOf("project" to project, "file" to file),
+            token = credentials.token,
+        )
+
+    suspend fun getSessionDiff(
+        credentials: StoredCredentials,
+        sessionId: String,
+    ): Result<WorkspaceDiffResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/sessions/${encodeSegment(sessionId)}/diff",
+            token = credentials.token,
+        )
+
+    suspend fun getSessionFileDiff(
+        credentials: StoredCredentials,
+        sessionId: String,
+        file: String,
+    ): Result<FileDiffResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/sessions/${encodeSegment(sessionId)}/diff",
+            queryParams = mapOf("file" to file),
+            token = credentials.token,
+        )
+
     suspend fun listAgents(credentials: StoredCredentials): Result<AgentsResponse> =
         executeJson(
             method = "GET",
