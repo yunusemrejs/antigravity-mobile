@@ -120,6 +120,17 @@ data class OverviewCounts(
 
 @Immutable
 @Serializable
+data class ModelCatalogEntry(
+    val id: String,
+    val label: String,
+    val provider: String = "Google",
+    val subtitle: String = "",
+    val efforts: List<String> = emptyList(),
+    val defaultEffort: String = "",
+)
+
+@Immutable
+@Serializable
 data class Overview(
     val hostName: String = "",
     val lsConnected: Boolean = false,
@@ -128,6 +139,8 @@ data class Overview(
     @Serializable(with = FlexibleLongSerializer::class)
     val uptimeSec: Long = 0,
     val counts: OverviewCounts = OverviewCounts(),
+    val models: List<ModelCatalogEntry> = emptyList(),
+    val defaultModel: String? = null,
     val activeSessions: List<Session> = emptyList(),
     val activeSwarms: List<Swarm> = emptyList(),
     val updatedAt: String? = null,
@@ -178,6 +191,7 @@ data class CreateSessionRequest(
     val title: String? = null,
     val prompt: String,
     val model: String? = null,
+    val effort: String? = null,
     val projectId: String? = null,
     val workspacePath: String? = null,
     val tags: List<String> = listOf("mobile"),
@@ -282,6 +296,7 @@ data class SessionDetailResponse(
 data class SendPromptRequest(
     val prompt: String,
     val model: String? = null,
+    val effort: String? = null,
 )
 
 @Serializable

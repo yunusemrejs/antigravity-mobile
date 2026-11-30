@@ -846,6 +846,17 @@ export async function startBridgeServer(options = {}) {
       return sendJsonArtifact(req, res, 200, artifact, { cacheStatus });
     }
 
+    // 6b. Available Antigravity Models & Effort Levels (SWR 3s TTL + Gzip + ETag/304)
+    if (method === "GET" && pathname === "/api/v1/models") {
+      const force = urlObj.searchParams.get("refresh") === "true";
+      const { artifact, cacheStatus } = await getCachedJson(
+        "models",
+        async () => client.listModels(),
+        { forceRefresh: force }
+      );
+      return sendJsonArtifact(req, res, 200, artifact, { cacheStatus });
+    }
+
     // 7. Sessions collection (SWR 3s TTL + Gzip + ETag/304)
     if (method === "GET" && pathname === "/api/v1/sessions") {
       const force = urlObj.searchParams.get("refresh") === "true";
@@ -887,7 +898,8 @@ export async function startBridgeServer(options = {}) {
       const result = await client.createSession({
         title: body.title,
         prompt: body.prompt,
-        model: body.model || "flash",
+        model: body.model || "gemini-4-neon-high",
+        effort: body.effort || null,
         projectId: body.projectId,
         workspacePath: body.workspacePath || body.workspace || null,
         tags: body.tags,
@@ -921,7 +933,8 @@ export async function startBridgeServer(options = {}) {
       const body = await readJsonBody(req);
       const result = await client.sendSessionPrompt(sessionId, {
         prompt: body.prompt || body.text,
-        model: body.model || "flash",
+        model: body.model || "gemini-4-neon-high",
+        effort: body.effort || null,
         workspacePath: body.workspacePath || body.workspace || null,
       });
       if (result.ok) {

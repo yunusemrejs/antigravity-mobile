@@ -202,6 +202,7 @@ private fun AntigravityChatRootShell(
                     optimisticMessages = uiState.optimisticMessages,
                     continuationNote = uiState.activeContinuationNote,
                     selectedModel = uiState.selectedModel,
+                    availableModels = uiState.availableModels,
                     projects = uiState.projects,
                     composerProject = uiState.composerProject,
                     returnToProject = uiState.sessionReturnProject,
@@ -274,6 +275,7 @@ private fun AntigravityChatRootShell(
                         project = activeProject,
                         sessions = uiState.projectSessions,
                         selectedModel = uiState.selectedModel,
+                        availableModels = uiState.availableModels,
                         isLoading = uiState.isLoadingProjectSessions,
                         isSendingPrompt = uiState.isSendingPrompt,
                         hasRunningActivity = hasRunningActivity,
@@ -370,6 +372,7 @@ private fun AntigravityChatRootShell(
     if (showModelPicker) {
         ModelPickerBottomSheet(
             selectedModel = uiState.selectedModel,
+            models = uiState.availableModels,
             hostName = hostName,
             streamState = uiState.streamState,
             overview = uiState.overview,

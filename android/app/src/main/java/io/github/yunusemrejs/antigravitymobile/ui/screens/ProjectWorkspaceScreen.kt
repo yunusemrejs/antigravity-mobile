@@ -38,11 +38,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.yunusemrejs.antigravitymobile.data.ModelCatalogEntry
 import io.github.yunusemrejs.antigravitymobile.data.ProjectInfo
 import io.github.yunusemrejs.antigravitymobile.data.Session
 import io.github.yunusemrejs.antigravitymobile.ui.components.ChatComposerPill
 import io.github.yunusemrejs.antigravitymobile.ui.components.ChatTopBar
 import io.github.yunusemrejs.antigravitymobile.ui.components.ComposerOptionsBottomSheet
+import io.github.yunusemrejs.antigravitymobile.ui.components.DEFAULT_ANTIGRAVITY_MODELS
 import io.github.yunusemrejs.antigravitymobile.ui.theme.LocalAntigravityStatusColors
 
 /**
@@ -56,6 +58,7 @@ fun ProjectWorkspaceScreen(
     project: ProjectInfo,
     sessions: List<Session>,
     selectedModel: String,
+    availableModels: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
     isLoading: Boolean,
     isSendingPrompt: Boolean,
     hasRunningActivity: Boolean,
@@ -284,6 +287,7 @@ fun ProjectWorkspaceScreen(
     if (showComposerOptions) {
         ComposerOptionsBottomSheet(
             selectedModel = selectedModel,
+            models = availableModels,
             projects = emptyList(),
             selectedProject = project,
             showProjectPicker = false,

@@ -1,5 +1,6 @@
 package io.github.yunusemrejs.antigravitymobile.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -20,15 +22,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Psychology
@@ -55,6 +60,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.yunusemrejs.antigravitymobile.data.ModelCatalogEntry
 import io.github.yunusemrejs.antigravitymobile.data.Overview
 import io.github.yunusemrejs.antigravitymobile.data.ProjectInfo
 import io.github.yunusemrejs.antigravitymobile.data.StreamConnectionState
@@ -77,6 +83,7 @@ val COMPOSER_QUICK_PROMPTS: List<Pair<String, String>> = listOf(
 @Composable
 fun ChatTopBar(
     selectedModel: String,
+    models: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
     showBackArrow: Boolean = false,
     backLabel: String = "Back",
     hasRunningActivity: Boolean = false,
@@ -151,29 +158,38 @@ fun ChatTopBar(
                     }
                 }
             } else {
+                val activeSplit = splitModelAndEffort(selectedModel, models)
+                val activeModelLabel = modelDisplayLabel(selectedModel, models)
+                val activeEffortLabel = effortShortLabel(activeSplit.effort)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onOpenModelPicker)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = "Antigravity",
+                        text = activeModelLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Text(
-                        text = " · ${modelDisplayLabel(selectedModel)}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (activeEffortLabel.isNotEmpty()) {
+                        Text(
+                            text = " · $activeEffortLabel",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Choose model",
+                        contentDescription = "Choose model and effort",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -394,12 +410,68 @@ fun ChatComposerPill(
 }
 
 /**
- * Model Picker Bottom Sheet triggered by tapping the centered `Antigravity · Pro ▾` pill.
+ * Shared segmented Effort / Thinking Level selector (`Low` | `Medium` | `High` | `XHigh`).
+ */
+@Composable
+fun EffortSegmentedBar(
+    supportedEfforts: List<String>,
+    selectedEffort: String,
+    onSelectEffort: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val statusColors = LocalAntigravityStatusColors.current
+    if (supportedEfforts.isEmpty()) return
+
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, statusColors.borderSubtle),
+        shape = RoundedCornerShape(13.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+        ) {
+            for (effort in supportedEfforts) {
+                val isSelected = selectedEffort.equals(effort, ignoreCase = true)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.onBackground else Color.Transparent
+                        )
+                        .clickable { onSelectEffort(effort) }
+                        .padding(vertical = 9.dp),
+                ) {
+                    Text(
+                        text = effortDisplayLabel(effort),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.background
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Model & Effort Picker Bottom Sheet triggered by tapping the centered top-bar pill.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelPickerBottomSheet(
     selectedModel: String,
+    models: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
     hostName: String,
     streamState: StreamConnectionState,
     overview: Overview?,
@@ -408,6 +480,10 @@ fun ModelPickerBottomSheet(
 ) {
     val statusColors = LocalAntigravityStatusColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val catalog = models.ifEmpty { DEFAULT_ANTIGRAVITY_MODELS }
+    val split = splitModelAndEffort(selectedModel, catalog)
+    val activeEntry = catalog.firstOrNull { it.id.equals(split.baseId, ignoreCase = true) } ?: catalog.first()
+    val grouped = catalog.groupBy { it.provider.ifBlank { "Google" } }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -419,14 +495,14 @@ fun ModelPickerBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
         ) {
             // Host & Live status header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 14.dp),
+                    .padding(bottom = 12.dp),
             ) {
                 val (statusLabel, dotColor) = when (streamState) {
                     StreamConnectionState.CONNECTED -> "Live" to statusColors.running
@@ -458,60 +534,125 @@ fun ModelPickerBottomSheet(
             }
 
             HorizontalDivider(thickness = 1.dp, color = statusColors.borderSubtle)
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            Text(
-                text = "MODEL TIER",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-
-            for (tier in ANTIGRAVITY_MODEL_TIERS) {
-                val isSelected = selectedModel.equals(tier.id, ignoreCase = true)
-                val tierIcon = when (tier.id) {
-                    "pro" -> Icons.Rounded.Psychology
-                    "flash_lite" -> Icons.Rounded.Speed
-                    else -> Icons.Rounded.Bolt
-                }
+            // Effort / Thinking Level selector
+            if (activeEntry.efforts.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isSelected) statusColors.composerPill else Color.Transparent)
-                        .clickable {
-                            onSelectModel(tier.id)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                 ) {
-                    Icon(
-                        imageVector = tierIcon,
-                        contentDescription = null,
-                        tint = if (isSelected) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                    Text(
+                        text = "EFFORT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Antigravity ${tier.label}",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = tier.subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Selected",
-                            tint = statusColors.running,
-                            modifier = Modifier.size(20.dp),
-                        )
+                    Text(
+                        text = "${activeEntry.label} · ${effortDisplayLabel(split.effort)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColors.running,
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                EffortSegmentedBar(
+                    supportedEfforts = activeEntry.efforts,
+                    selectedEffort = split.effort,
+                    onSelectEffort = { nextEffort ->
+                        onSelectModel(composeModelId(activeEntry.id, nextEffort, catalog))
+                    },
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
+            // Scrollable Antigravity Model Catalog
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                for ((provider, entries) in grouped) {
+                    Text(
+                        text = provider.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                    )
+
+                    for (entry in entries) {
+                        val isSelected = split.baseId.equals(entry.id, ignoreCase = true)
+                        val modelIcon = when {
+                            entry.id.contains("orchestrator", ignoreCase = true) -> Icons.Rounded.Hub
+                            entry.id.contains("flash", ignoreCase = true) -> Icons.Rounded.Bolt
+                            entry.provider.equals("Anthropic", ignoreCase = true) -> Icons.Rounded.AutoAwesome
+                            entry.provider.equals("Open", ignoreCase = true) -> Icons.Rounded.Speed
+                            else -> Icons.Rounded.Psychology
+                        }
+                        val effortHint = when {
+                            entry.efforts.contains("xhigh") -> "Low – XHigh"
+                            entry.efforts.size > 1 -> "${effortDisplayLabel(entry.efforts.first())} – ${effortDisplayLabel(entry.efforts.last())}"
+                            entry.efforts.size == 1 -> effortDisplayLabel(entry.efforts.first())
+                            else -> "Auto"
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSelected) statusColors.composerPill else Color.Transparent)
+                                .clickable {
+                                    onSelectModel(composeModelId(entry.id, split.effort, catalog))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                        ) {
+                            Icon(
+                                imageVector = modelIcon,
+                                contentDescription = null,
+                                tint = if (isSelected) statusColors.running else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = entry.label,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = effortHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (entry.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = entry.subtitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (isSelected) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = statusColors.running,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -520,13 +661,14 @@ fun ModelPickerBottomSheet(
 }
 
 /**
- * Composer `+` Action Sheet: pick Project workspace, Model tier (`pro`/`flash`/`flash_lite`),
+ * Composer `+` Action Sheet: pick Model, Effort level, Project workspace,
  * or insert a 1-tap Quick Prompt.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComposerOptionsBottomSheet(
     selectedModel: String,
+    models: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
     projects: List<ProjectInfo>,
     selectedProject: ProjectInfo?,
     showProjectPicker: Boolean,
@@ -537,6 +679,9 @@ fun ComposerOptionsBottomSheet(
 ) {
     val statusColors = LocalAntigravityStatusColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val catalog = models.ifEmpty { DEFAULT_ANTIGRAVITY_MODELS }
+    val split = splitModelAndEffort(selectedModel, catalog)
+    val activeEntry = catalog.firstOrNull { it.id.equals(split.baseId, ignoreCase = true) } ?: catalog.first()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -562,13 +707,30 @@ fun ComposerOptionsBottomSheet(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
             ) {
-                for (tier in ANTIGRAVITY_MODEL_TIERS) {
+                for (entry in catalog) {
                     FilterChip(
-                        selected = selectedModel.equals(tier.id, ignoreCase = true),
-                        onClick = { onSelectModel(tier.id) },
-                        label = { Text(tier.label) },
+                        selected = split.baseId.equals(entry.id, ignoreCase = true),
+                        onClick = { onSelectModel(composeModelId(entry.id, split.effort, catalog)) },
+                        label = { Text(entry.label) },
                     )
                 }
+            }
+
+            if (activeEntry.efforts.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Effort",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                EffortSegmentedBar(
+                    supportedEfforts = activeEntry.efforts,
+                    selectedEffort = split.effort,
+                    onSelectEffort = { nextEffort ->
+                        onSelectModel(composeModelId(activeEntry.id, nextEffort, catalog))
+                    },
+                )
             }
 
             if (showProjectPicker && projects.isNotEmpty()) {

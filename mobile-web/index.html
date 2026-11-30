@@ -207,10 +207,10 @@
           </div>
 
           <div class="topbar-center">
-            <button type="button" id="btn-model-picker" class="model-pill" aria-label="Choose model and view status">
-              <span class="model-pill-brand">Antigravity</span>
-              <span class="model-pill-sep">·</span>
-              <span id="topbar-model-label" class="model-pill-tier">Pro</span>
+            <button type="button" id="btn-model-picker" class="model-pill" aria-label="Choose model and effort">
+              <span id="topbar-model-brand" class="model-pill-brand">Gemini 4 Neon</span>
+              <span id="topbar-model-sep" class="model-pill-sep">·</span>
+              <span id="topbar-model-label" class="model-pill-tier">High</span>
               <svg class="model-pill-caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </button>
 
@@ -504,29 +504,12 @@
           <button type="button" class="icon-btn icon-btn-sm" data-close-modal="modal-model-sheet" aria-label="Close">&times;</button>
         </div>
 
-        <div class="sheet-options" id="model-sheet-options">
-          <button type="button" class="sheet-option" data-pick-model="pro">
-            <div class="sheet-option-copy">
-              <div class="sheet-option-title">Antigravity Pro</div>
-              <div class="sheet-option-sub">Deep reasoning, architecture &amp; complex code</div>
-            </div>
-            <span class="sheet-check" aria-hidden="true">✓</span>
-          </button>
-          <button type="button" class="sheet-option" data-pick-model="flash">
-            <div class="sheet-option-copy">
-              <div class="sheet-option-title">Antigravity Flash</div>
-              <div class="sheet-option-sub">Fast everyday iterations &amp; quick edits</div>
-            </div>
-            <span class="sheet-check" aria-hidden="true">✓</span>
-          </button>
-          <button type="button" class="sheet-option" data-pick-model="flash_lite">
-            <div class="sheet-option-copy">
-              <div class="sheet-option-title">Antigravity Flash Lite</div>
-              <div class="sheet-option-sub">Ultra-lightweight status checks &amp; lookups</div>
-            </div>
-            <span class="sheet-check" aria-hidden="true">✓</span>
-          </button>
+        <div class="sheet-block" id="model-sheet-effort-block">
+          <div class="sheet-block-label">Effort</div>
+          <div class="effort-seg-row" id="model-sheet-effort-segs"></div>
         </div>
+
+        <div class="sheet-options sheet-options-scroll" id="model-sheet-options"></div>
 
         <div class="sheet-status-card">
           <div class="sheet-status-left">
@@ -561,12 +544,13 @@
         </div>
 
         <div class="sheet-block">
-          <div class="sheet-block-label">Model Tier</div>
-          <div class="model-seg-row" id="sheet-model-segs">
-            <button type="button" class="model-seg-btn" data-pick-model="pro">Pro</button>
-            <button type="button" class="model-seg-btn" data-pick-model="flash">Flash</button>
-            <button type="button" class="model-seg-btn" data-pick-model="flash_lite">Flash Lite</button>
-          </div>
+          <div class="sheet-block-label">Model</div>
+          <div class="model-chip-row" id="sheet-model-segs"></div>
+        </div>
+
+        <div class="sheet-block" id="sheet-effort-block">
+          <div class="sheet-block-label">Effort</div>
+          <div class="effort-seg-row" id="sheet-effort-segs"></div>
         </div>
 
         <div class="sheet-block" id="sheet-projects-block">

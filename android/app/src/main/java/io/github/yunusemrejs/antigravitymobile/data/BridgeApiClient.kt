@@ -211,13 +211,14 @@ class BridgeApiClient(
         sessionId: String,
         prompt: String,
         model: String? = null,
+        effort: String? = null,
     ): Result<SendPromptResponse> =
         executeJson(
             method = "POST",
             baseUrl = credentials.baseUrl,
             path = "/api/v1/sessions/${encodeSegment(sessionId)}/prompt",
             token = credentials.token,
-            bodyJson = json.encodeToString(SendPromptRequest(prompt = prompt, model = model)),
+            bodyJson = json.encodeToString(SendPromptRequest(prompt = prompt, model = model, effort = effort)),
         )
 
     // -----------------------------------------------------------------------

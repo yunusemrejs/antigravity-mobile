@@ -35,11 +35,24 @@ class ChatUiHelpersTest {
     }
 
     @Test
-    fun `formats model tier display labels cleanly`() {
-        assertEquals("Pro", modelDisplayLabel("pro"))
-        assertEquals("Flash", modelDisplayLabel("flash"))
-        assertEquals("Flash Lite", modelDisplayLabel("flash_lite"))
-        assertEquals("Flash Lite", modelDisplayLabel("gemini-2.5-flash-lite"))
-        assertEquals("Pro", modelDisplayLabel(null))
+    fun `formats Antigravity models and clamps effort levels cleanly`() {
+        assertEquals("Gemini 4 Neon", modelDisplayLabel("gemini-4-neon-high"))
+        assertEquals("Claude Opus 5.5", modelDisplayLabel("claude-opus-5-5-high"))
+        assertEquals("Gemini 3.8 Flash", modelDisplayLabel("gemini-3.8-flash-medium"))
+        assertEquals("GPT-OSS 120B", modelDisplayLabel("gpt-oss-120b-medium"))
+        assertEquals("Orchestrator", modelDisplayLabel("gemini-pro-orchestrator"))
+        assertEquals("Gemini 4 Neon", modelDisplayLabel(null))
+
+        val split = splitModelAndEffort("gemini-4-neon-xhigh")
+        assertEquals("gemini-4-neon", split.baseId)
+        assertEquals("xhigh", split.effort)
+        assertEquals("Gemini 4 Neon · XHigh", shortModelName("gemini-4-neon-xhigh"))
+
+        // Switching from xhigh to a model capped at high clamps cleanly to high
+        assertEquals("claude-opus-5-5-high", composeModelId("claude-opus-5-5", "xhigh"))
+        // GPT-OSS 120B supports medium only
+        assertEquals("gpt-oss-120b-medium", composeModelId("gpt-oss-120b", "high"))
+        // Orchestrator carries no effort suffix
+        assertEquals("gemini-pro-orchestrator", composeModelId("gemini-pro-orchestrator", "high"))
     }
 }

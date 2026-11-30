@@ -16,11 +16,22 @@ const STORAGE_MODEL_KEY = 'agm_mobile_model_v1';
 const STORAGE_ALERTS_READ_KEY = 'agm_mobile_alerts_read_v1';
 const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-const MODEL_LABELS = {
-  pro: 'Pro',
-  flash: 'Flash',
-  flash_lite: 'Flash Lite',
-};
+const DEFAULT_ANTIGRAVITY_MODEL_ID = 'gemini-4-neon-high';
+const EFFORT_SUFFIX_RE = /^(.*)-(xhigh|high|medium|low)$/i;
+const EFFORT_LABELS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' };
+const EFFORT_SHORT_LABELS = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh' };
+
+const DEFAULT_ANTIGRAVITY_MODELS = [
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', provider: 'Google', subtitle: 'Frontier reasoning & agentic coding', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', provider: 'Google', subtitle: 'High-speed frontier coding & analysis', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' },
+  { id: 'gemini-4-argon', label: 'Gemini 4 Argon', provider: 'Google', subtitle: 'Deep architecture & multi-step tasks', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', provider: 'Google', subtitle: 'Balanced daily engineering & planning', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'Google', subtitle: 'Fast, low-latency everyday coding', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'Anthropic', subtitle: 'Deepest Claude reasoning & architecture', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'Anthropic', subtitle: 'Fast, high-craft everyday engineering', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+  { id: 'gpt-oss-120b', label: 'GPT-OSS 120B', provider: 'Open', subtitle: 'Open-weight reasoning model', efforts: ['medium'], defaultEffort: 'medium' },
+  { id: 'gemini-pro-orchestrator', label: 'Orchestrator', provider: 'Google', subtitle: 'Multi-agent orchestrator routing', efforts: [], defaultEffort: '' },
+];
 
 const renderFingerprints = new Map();
 const etagCache = new Map(); // path -> { etag, data }
@@ -100,18 +111,82 @@ function setInnerHtmlIfChanged(key, el, html) {
   return true;
 }
 
+function getModelCatalog() {
+  const dynamic = state.overview?.models;
+  return Array.isArray(dynamic) && dynamic.length ? dynamic : DEFAULT_ANTIGRAVITY_MODELS;
+}
+
+function splitModelAndEffort(modelId, catalog = getModelCatalog()) {
+  const clean = String(modelId || '').trim();
+  if (!clean) return { baseId: 'gemini-4-neon', effort: 'high' };
+  const lower = clean.toLowerCase();
+  if (lower === 'pro') return { baseId: 'gemini-4-neon', effort: 'high' };
+  if (lower === 'flash') return { baseId: 'gemini-3.8-flash', effort: 'medium' };
+  if (lower === 'flash_lite' || lower === 'flash-lite') return { baseId: 'gemini-3.8-flash', effort: 'low' };
+
+  const match = EFFORT_SUFFIX_RE.exec(clean);
+  const baseId = (match ? match[1] : clean).toLowerCase();
+  const parsedEffort = match ? match[2].toLowerCase() : '';
+  const entry = catalog.find((m) => m.id.toLowerCase() === baseId);
+
+  if (entry) {
+    if (!entry.efforts || entry.efforts.length === 0) return { baseId: entry.id, effort: '' };
+    if (parsedEffort && entry.efforts.includes(parsedEffort)) return { baseId: entry.id, effort: parsedEffort };
+    if (parsedEffort === 'xhigh' && entry.efforts.includes('high')) return { baseId: entry.id, effort: 'high' };
+    return { baseId: entry.id, effort: entry.defaultEffort || entry.efforts[0] };
+  }
+  return { baseId, effort: parsedEffort };
+}
+
+function composeModelId(baseId, effort, catalog = getModelCatalog()) {
+  const split = splitModelAndEffort(baseId, catalog);
+  const cleanEffort = String(effort || '').trim().toLowerCase();
+  const entry = catalog.find((m) => m.id.toLowerCase() === split.baseId.toLowerCase());
+  if (entry) {
+    if (!entry.efforts || entry.efforts.length === 0) return entry.id;
+    const clamped =
+      cleanEffort && entry.efforts.includes(cleanEffort)
+        ? cleanEffort
+        : cleanEffort === 'xhigh' && entry.efforts.includes('high')
+          ? 'high'
+          : entry.defaultEffort || entry.efforts[0];
+    return `${entry.id}-${clamped}`;
+  }
+  return cleanEffort ? `${split.baseId}-${cleanEffort}` : split.baseId;
+}
+
 function loadSavedModel() {
   try {
     const saved = localStorage.getItem(STORAGE_MODEL_KEY);
-    if (saved && MODEL_LABELS[saved]) return saved;
+    if (saved) {
+      const split = splitModelAndEffort(saved, DEFAULT_ANTIGRAVITY_MODELS);
+      return composeModelId(split.baseId, split.effort, DEFAULT_ANTIGRAVITY_MODELS);
+    }
   } catch {
     // Ignore
   }
-  return 'pro';
+  return DEFAULT_ANTIGRAVITY_MODEL_ID;
 }
 
-function setSelectedModel(model) {
-  const resolved = MODEL_LABELS[model] ? model : 'pro';
+function setSelectedModel(model, effortOverride = null) {
+  const catalog = getModelCatalog();
+  const currentSplit = splitModelAndEffort(state.selectedModel, catalog);
+  const nextSplit = splitModelAndEffort(model || currentSplit.baseId, catalog);
+  const desiredEffort = effortOverride !== null ? effortOverride : (EFFORT_SUFFIX_RE.test(String(model || '')) ? nextSplit.effort : currentSplit.effort);
+  const resolved = composeModelId(nextSplit.baseId, desiredEffort, catalog);
+  state.selectedModel = resolved;
+  try {
+    localStorage.setItem(STORAGE_MODEL_KEY, resolved);
+  } catch {
+    // Ignore
+  }
+  syncModelUi();
+}
+
+function setSelectedEffort(effort) {
+  const catalog = getModelCatalog();
+  const split = splitModelAndEffort(state.selectedModel, catalog);
+  const resolved = composeModelId(split.baseId, effort, catalog);
   state.selectedModel = resolved;
   try {
     localStorage.setItem(STORAGE_MODEL_KEY, resolved);
@@ -122,12 +197,91 @@ function setSelectedModel(model) {
 }
 
 function syncModelUi() {
-  const label = MODEL_LABELS[state.selectedModel] || 'Pro';
-  const topLabel = $('topbar-model-label');
-  if (topLabel) topLabel.textContent = label;
-  document.querySelectorAll('[data-pick-model]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.pickModel === state.selectedModel);
-  });
+  const catalog = getModelCatalog();
+  const split = splitModelAndEffort(state.selectedModel, catalog);
+  const activeEntry = catalog.find((m) => m.id.toLowerCase() === split.baseId.toLowerCase()) || catalog[0];
+
+  const brandEl = $('topbar-model-brand');
+  const sepEl = $('topbar-model-sep');
+  const labelEl = $('topbar-model-label');
+  const effortShort = EFFORT_SHORT_LABELS[split.effort] || '';
+
+  if (brandEl) brandEl.textContent = activeEntry?.label || 'Gemini 4 Neon';
+  if (sepEl) sepEl.hidden = !effortShort;
+  if (labelEl) {
+    labelEl.textContent = effortShort;
+    labelEl.hidden = !effortShort;
+  }
+
+  // Render Effort segmented bars (Model Sheet + Composer + Sheet)
+  const efforts = activeEntry?.efforts || [];
+  const effortHtml = efforts
+    .map(
+      (ef) =>
+        `<button type="button" class="effort-seg-btn${split.effort === ef ? ' is-active' : ''}" data-pick-effort="${esc(ef)}">${esc(EFFORT_LABELS[ef] || ef)}</button>`
+    )
+    .join('');
+
+  for (const [blockId, segId] of [
+    ['model-sheet-effort-block', 'model-sheet-effort-segs'],
+    ['sheet-effort-block', 'sheet-effort-segs'],
+  ]) {
+    const block = $(blockId);
+    const seg = $(segId);
+    if (block) block.hidden = efforts.length === 0;
+    if (seg) setInnerHtmlIfChanged(segId, seg, effortHtml);
+  }
+
+  // Render grouped Antigravity model list inside Model Sheet
+  const listEl = $('model-sheet-options');
+  if (listEl) {
+    const groups = new Map();
+    for (const m of catalog) {
+      const prov = m.provider || 'Google';
+      if (!groups.has(prov)) groups.set(prov, []);
+      groups.get(prov).push(m);
+    }
+    const parts = [];
+    for (const [provider, entries] of groups.entries()) {
+      parts.push(`<div class="sheet-provider-label">${esc(provider)}</div>`);
+      for (const m of entries) {
+        const isSelected = m.id.toLowerCase() === split.baseId.toLowerCase();
+        const hint =
+          m.efforts?.includes('xhigh')
+            ? 'Low – XHigh'
+            : m.efforts?.length > 1
+              ? `${EFFORT_LABELS[m.efforts[0]]} – ${EFFORT_LABELS[m.efforts[m.efforts.length - 1]]}`
+              : m.efforts?.length === 1
+                ? EFFORT_LABELS[m.efforts[0]]
+                : 'Auto';
+        parts.push(
+          `<button type="button" class="sheet-option${isSelected ? ' is-active' : ''}" data-pick-model="${esc(m.id)}">
+            <div class="sheet-option-copy">
+              <div class="sheet-option-head">
+                <span class="sheet-option-title">${esc(m.label)}</span>
+                <span class="sheet-effort-hint">${esc(hint)}</span>
+              </div>
+              <div class="sheet-option-sub">${esc(m.subtitle || '')}</div>
+            </div>
+            <span class="sheet-check" aria-hidden="true">✓</span>
+          </button>`
+        );
+      }
+    }
+    setInnerHtmlIfChanged('model-sheet-options', listEl, parts.join(''));
+  }
+
+  // Render scrollable model chips inside Composer + Sheet
+  const chipsEl = $('sheet-model-segs');
+  if (chipsEl) {
+    const chipsHtml = catalog
+      .map(
+        (m) =>
+          `<button type="button" class="model-chip-btn${m.id.toLowerCase() === split.baseId.toLowerCase() ? ' is-active' : ''}" data-pick-model="${esc(m.id)}">${esc(m.label)}</button>`
+      )
+      .join('');
+    setInnerHtmlIfChanged('sheet-model-segs', chipsEl, chipsHtml);
+  }
 }
 
 function isGenuineProjectId(val) {
@@ -1182,6 +1336,9 @@ function applyOverview(ov) {
   else if (ov.languageServer?.connected !== undefined) state.lsConnected = Boolean(ov.languageServer.connected);
   else if (ov.antigravity?.connected !== undefined) state.lsConnected = Boolean(ov.antigravity.connected);
   state.lsMode = ov.lsVersion || ov.mode || (state.lsConnected ? 'LS Connected' : 'Local FS');
+  if (Array.isArray(ov.models) && ov.models.length) {
+    syncModelUi();
+  }
 }
 
 function mergeAlerts(incoming) {
@@ -2610,9 +2767,12 @@ async function createNewChatFromPrompt(prompt, { project = null, fromProjectView
   if (!cleanPrompt) return;
 
   // CRITICAL: NEVER pass a filesystem path as projectId!
+  const activeSplit = splitModelAndEffort(state.selectedModel);
+  const resolvedModel = composeModelId(activeSplit.baseId, activeSplit.effort);
   const payload = {
     prompt: cleanPrompt,
-    model: state.selectedModel || 'pro',
+    model: resolvedModel,
+    effort: activeSplit.effort || undefined,
     projectId: isGenuineProjectId(project?.projectId) ? project.projectId : undefined,
     workspacePath: project?.path || undefined,
     project: project?.name || undefined,
@@ -2719,11 +2879,14 @@ async function handleChatComposerSubmit(event) {
   sendBtn.disabled = true;
   try {
     const targetSessionId = state.activeContinuationId || detail.id;
+    const activeSplit = splitModelAndEffort(state.selectedModel);
+    const resolvedModel = composeModelId(activeSplit.baseId, activeSplit.effort);
     const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(targetSessionId)}/prompt`, {
       method: 'POST',
       body: JSON.stringify({
         prompt,
-        model: state.selectedModel || 'pro',
+        model: resolvedModel,
+        effort: activeSplit.effort || undefined,
         workspacePath: detail.workspacePath || undefined,
       }),
     });
@@ -3528,14 +3691,17 @@ function bindEvents() {
     showToast('Alerts marked read', 'info', 1500);
   });
 
-  // Model picker & composer sheet model picks
+  // Model & effort picker clicks (stay open inside modal so users can combine model + effort smoothly)
   document.addEventListener('click', (e) => {
+    const effortBtn = e.target.closest('[data-pick-effort]');
+    if (effortBtn) {
+      setSelectedEffort(effortBtn.dataset.pickEffort);
+      return;
+    }
+
     const modelBtn = e.target.closest('[data-pick-model]');
     if (modelBtn) {
       setSelectedModel(modelBtn.dataset.pickModel);
-      if (modelBtn.closest('#modal-model-sheet')) {
-        closeModal('modal-model-sheet');
-      }
       return;
     }
 

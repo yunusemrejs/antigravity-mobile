@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [1.0.1] - 2026-11-30
 
+### Added & Improved
+- **Real Antigravity Model Catalog & Effort Selector (`server/`, `android/`, `mobile-web/`):**
+  - Replaced the placeholder `Pro / Flash / Flash Lite` tier picker with the actual Antigravity model catalog (`Gemini 4 Neon`, `Gemini 4 Hydrogen`, `Gemini 4 Argon`, `Gemini 4 Carbon`, `Gemini 3.8 Flash`, `Claude Opus 5.5`, `Claude Sonnet 5.5`, `GPT-OSS 120B`, `Orchestrator`) plus dynamic discovery of additional models observed in local sessions, served via `GET /api/v1/models` and embedded in `GET /api/v1/overview`.
+  - Added an Effort / Thinking Level segmented control (`Low` / `Medium` / `High` / `XHigh`) in both the Model Picker sheet and `+` Compose Options sheet across the native Android app and PWA, with automatic per-model effort clamping (e.g., `xhigh` -> `high` on models capped at `high`) and exact `<model>-<effort>` ID dispatch to `ConversationService/CreateConversation`.
+  - Updated the centered top-bar pill to display the active model and effort (e.g. `Gemini 4 Neon · High ▾`).
+- **Home Screen 2×2 Quick Prompt Card Alignment (`SessionDetailScreen.kt`, `mobile-web/styles.css`):**
+  - Enforced equal-height aligned rows (`IntrinsicSize.Min` + `fillMaxHeight()` + fixed 2-line subtitle height on Android; `grid-auto-rows: 1fr` + `height: 100%` in PWA) so all four starter prompt cards align symmetrically across both rows.
+
 ### Fixed
 - **macOS APFS Floating-Point `mtimeMs` Crash in Native Android Client:** Node.js `fs.statSync().mtimeMs` returns sub-millisecond floating-point numbers on APFS (for example `1795998623021.0103`), which caused strict Kotlin `kotlinx.serialization` `Long` deserialization to fail at `$.swarm.mtimeMs` when opening swarm-backed sessions, swarms, or overview payloads.
   - Truncated all emitted `mtimeMs` and integer counter fields (`stepIndex`, `inputTokens`, `outputTokens`, `seq`, `lastReadSeq`) with `Math.trunc(...)` in `server/antigravity-client.mjs` and normalized `plan.json` `tasks` / `threads` shapes.

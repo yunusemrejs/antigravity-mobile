@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.yunusemrejs.antigravitymobile.data.ModelCatalogEntry
 import io.github.yunusemrejs.antigravitymobile.data.Session
 import io.github.yunusemrejs.antigravitymobile.ui.theme.LocalAntigravityStatusColors
 import java.time.Instant
@@ -50,52 +51,200 @@ data class SessionTimeGroup(
 )
 
 @Immutable
-data class ModelTierOption(
-    val id: String,
-    val label: String,
-    val subtitle: String,
+data class ModelEffortSplit(
+    val baseId: String,
+    val effort: String,
 )
 
-val ANTIGRAVITY_MODEL_TIERS: List<ModelTierOption> = listOf(
-    ModelTierOption(
-        id = "pro",
-        label = "Pro",
-        subtitle = "Deep reasoning & multi-file engineering",
+private val EFFORT_SUFFIX_REGEX = Regex("^(.*)-(xhigh|high|medium|low)$", RegexOption.IGNORE_CASE)
+
+val DEFAULT_ANTIGRAVITY_MODEL_ID: String = "gemini-4-neon-high"
+
+val DEFAULT_ANTIGRAVITY_MODELS: List<ModelCatalogEntry> = listOf(
+    ModelCatalogEntry(
+        id = "gemini-4-neon",
+        label = "Gemini 4 Neon",
+        provider = "Google",
+        subtitle = "Frontier reasoning & agentic coding",
+        efforts = listOf("low", "medium", "high", "xhigh"),
+        defaultEffort = "high",
     ),
-    ModelTierOption(
-        id = "flash",
-        label = "Flash",
-        subtitle = "Fast, balanced everyday coding & commands",
+    ModelCatalogEntry(
+        id = "gemini-4-hydrogen",
+        label = "Gemini 4 Hydrogen",
+        provider = "Google",
+        subtitle = "High-speed frontier coding & analysis",
+        efforts = listOf("low", "medium", "high", "xhigh"),
+        defaultEffort = "high",
     ),
-    ModelTierOption(
-        id = "flash_lite",
-        label = "Flash Lite",
-        subtitle = "Lowest latency for quick checks & status",
+    ModelCatalogEntry(
+        id = "gemini-4-argon",
+        label = "Gemini 4 Argon",
+        provider = "Google",
+        subtitle = "Deep architecture & multi-step tasks",
+        efforts = listOf("low", "medium", "high"),
+        defaultEffort = "high",
+    ),
+    ModelCatalogEntry(
+        id = "gemini-4-carbon",
+        label = "Gemini 4 Carbon",
+        provider = "Google",
+        subtitle = "Balanced daily engineering & planning",
+        efforts = listOf("low", "medium", "high"),
+        defaultEffort = "high",
+    ),
+    ModelCatalogEntry(
+        id = "gemini-3.8-flash",
+        label = "Gemini 3.8 Flash",
+        provider = "Google",
+        subtitle = "Fast, low-latency everyday coding",
+        efforts = listOf("low", "medium", "high"),
+        defaultEffort = "medium",
+    ),
+    ModelCatalogEntry(
+        id = "claude-opus-5-5",
+        label = "Claude Opus 5.5",
+        provider = "Anthropic",
+        subtitle = "Deepest Claude reasoning & architecture",
+        efforts = listOf("low", "medium", "high"),
+        defaultEffort = "high",
+    ),
+    ModelCatalogEntry(
+        id = "claude-sonnet-5-5",
+        label = "Claude Sonnet 5.5",
+        provider = "Anthropic",
+        subtitle = "Fast, high-craft everyday engineering",
+        efforts = listOf("low", "medium", "high"),
+        defaultEffort = "medium",
+    ),
+    ModelCatalogEntry(
+        id = "gpt-oss-120b",
+        label = "GPT-OSS 120B",
+        provider = "Open",
+        subtitle = "Open-weight reasoning model",
+        efforts = listOf("medium"),
+        defaultEffort = "medium",
+    ),
+    ModelCatalogEntry(
+        id = "gemini-pro-orchestrator",
+        label = "Orchestrator",
+        provider = "Google",
+        subtitle = "Multi-agent orchestrator routing",
+        efforts = emptyList(),
+        defaultEffort = "",
     ),
 )
 
-fun modelDisplayLabel(modelId: String?): String = when (modelId?.trim()?.lowercase()) {
-    "pro" -> "Pro"
-    "flash_lite", "flash-lite", "lite" -> "Flash Lite"
-    "flash" -> "Flash"
-    else -> when {
-        modelId.isNullOrBlank() -> "Pro"
-        modelId.contains("lite", ignoreCase = true) -> "Flash Lite"
-        modelId.contains("flash", ignoreCase = true) -> "Flash"
-        modelId.contains("pro", ignoreCase = true) -> "Pro"
-        else -> modelId.trim().replaceFirstChar { it.uppercaseChar() }.take(14)
-    }
+fun effortDisplayLabel(effort: String?): String = when (effort?.trim()?.lowercase()) {
+    "low" -> "Low"
+    "medium" -> "Medium"
+    "high" -> "High"
+    "xhigh" -> "XHigh"
+    else -> ""
 }
 
-fun shortModelName(raw: String): String {
-    val clean = raw.trim()
-    return when {
-        clean.contains("flash_lite", ignoreCase = true) || clean.contains("flash-lite", ignoreCase = true) -> "flash lite"
-        clean.contains("flash", ignoreCase = true) -> "flash"
-        clean.contains("pro", ignoreCase = true) -> "pro"
-        clean.contains("neon", ignoreCase = true) -> clean.substringAfter("gemini-").take(14)
-        else -> clean.take(16)
+fun effortShortLabel(effort: String?): String = when (effort?.trim()?.lowercase()) {
+    "low" -> "Low"
+    "medium" -> "Med"
+    "high" -> "High"
+    "xhigh" -> "XHigh"
+    else -> ""
+}
+
+fun splitModelAndEffort(
+    modelId: String?,
+    catalog: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
+): ModelEffortSplit {
+    val clean = modelId?.trim().orEmpty()
+    if (clean.isEmpty()) return ModelEffortSplit("gemini-4-neon", "high")
+
+    val lower = clean.lowercase()
+    if (lower == "pro") return ModelEffortSplit("gemini-4-neon", "high")
+    if (lower == "flash") return ModelEffortSplit("gemini-3.8-flash", "medium")
+    if (lower == "flash_lite" || lower == "flash-lite") return ModelEffortSplit("gemini-3.8-flash", "low")
+
+    val match = EFFORT_SUFFIX_REGEX.matchEntire(clean)
+    val baseId = match?.groupValues?.get(1)?.lowercase() ?: lower
+    val parsedEffort = match?.groupValues?.get(2)?.lowercase().orEmpty()
+    val entry = catalog.firstOrNull { it.id.equals(baseId, ignoreCase = true) }
+
+    if (entry != null) {
+        if (entry.efforts.isEmpty()) return ModelEffortSplit(entry.id, "")
+        val resolvedEffort = when {
+            parsedEffort.isNotEmpty() && entry.efforts.any { it.equals(parsedEffort, ignoreCase = true) } -> parsedEffort
+            parsedEffort == "xhigh" && entry.efforts.contains("high") -> "high"
+            entry.defaultEffort.isNotEmpty() -> entry.defaultEffort
+            else -> entry.efforts.first()
+        }
+        return ModelEffortSplit(entry.id, resolvedEffort)
     }
+
+    return ModelEffortSplit(baseId, parsedEffort)
+}
+
+fun composeModelId(
+    baseId: String,
+    effort: String?,
+    catalog: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
+): String {
+    val cleanBase = splitModelAndEffort(baseId, catalog).baseId
+    val cleanEffort = effort?.trim()?.lowercase().orEmpty()
+    val entry = catalog.firstOrNull { it.id.equals(cleanBase, ignoreCase = true) }
+
+    if (entry != null) {
+        if (entry.efforts.isEmpty()) return entry.id
+        val clamped = when {
+            cleanEffort.isNotEmpty() && entry.efforts.any { it.equals(cleanEffort, ignoreCase = true) } -> cleanEffort
+            cleanEffort == "xhigh" && entry.efforts.contains("high") -> "high"
+            entry.defaultEffort.isNotEmpty() -> entry.defaultEffort
+            else -> entry.efforts.first()
+        }
+        return "${entry.id}-$clamped"
+    }
+
+    return if (cleanEffort.isNotEmpty()) "$cleanBase-$cleanEffort" else cleanBase
+}
+
+fun findModelEntry(
+    modelId: String?,
+    catalog: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
+): ModelCatalogEntry? {
+    val split = splitModelAndEffort(modelId, catalog)
+    return catalog.firstOrNull { it.id.equals(split.baseId, ignoreCase = true) }
+}
+
+fun modelDisplayLabel(
+    modelId: String?,
+    catalog: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
+): String {
+    val clean = modelId?.trim().orEmpty()
+    if (clean.isEmpty()) return "Gemini 4 Neon"
+    val split = splitModelAndEffort(clean, catalog)
+    val entry = catalog.firstOrNull { it.id.equals(split.baseId, ignoreCase = true) }
+    if (entry != null) return entry.label
+
+    return split.baseId
+        .split("-")
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { part ->
+            when {
+                part.equals("gpt", ignoreCase = true) -> "GPT"
+                part.equals("oss", ignoreCase = true) -> "OSS"
+                part.matches(Regex("^\\d+(\\.\\d+)?[a-z]?$", RegexOption.IGNORE_CASE)) -> part.uppercase()
+                else -> part.replaceFirstChar { it.uppercaseChar() }
+            }
+        }
+        .ifBlank { "Antigravity" }
+}
+
+fun shortModelName(
+    raw: String,
+    catalog: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
+): String {
+    val split = splitModelAndEffort(raw, catalog)
+    val baseLabel = modelDisplayLabel(raw, catalog)
+    val effort = effortShortLabel(split.effort)
+    return if (effort.isNotEmpty()) "$baseLabel · $effort" else baseLabel
 }
 
 fun formatRelativeTime(isoTimestamp: String?): String {

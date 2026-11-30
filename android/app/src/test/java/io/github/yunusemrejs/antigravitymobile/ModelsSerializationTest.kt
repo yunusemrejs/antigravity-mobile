@@ -368,9 +368,13 @@ class ModelsSerializationTest {
         val health = BridgeJson.decodeFromString<HealthResponse>(healthRaw)
         assertEquals(42L, health.uptimeSec)
 
-        val overviewRaw = """{"hostName":"Mac","uptimeSec":99.12,"activeSwarms":[{"id":"sw-1","mtimeMs":null}]}"""
+        val overviewRaw = """{"hostName":"Mac","uptimeSec":99.12,"models":[{"id":"gemini-4-neon","label":"Gemini 4 Neon","provider":"Google","subtitle":"Frontier","efforts":["low","medium","high","xhigh"],"defaultEffort":"high"}],"defaultModel":"gemini-4-neon-high","activeSwarms":[{"id":"sw-1","mtimeMs":null}]}"""
         val overview = BridgeJson.decodeFromString<Overview>(overviewRaw)
         assertEquals(99L, overview.uptimeSec)
         assertEquals(null, overview.activeSwarms.first().mtimeMs)
+        assertEquals(1, overview.models.size)
+        assertEquals("gemini-4-neon", overview.models.first().id)
+        assertEquals(listOf("low", "medium", "high", "xhigh"), overview.models.first().efforts)
+        assertEquals("gemini-4-neon-high", overview.defaultModel)
     }
 }

@@ -589,6 +589,7 @@ test("Root-cause #23 invariants: project session filter, >300KB intact transcrip
 
     for (const ep of [
       "/api/v1/overview?fresh=1",
+      "/api/v1/models",
       "/api/v1/swarms",
       "/api/v1/swarms/sess-alpha-1",
       "/api/v1/sessions/sess-alpha-1?maxEvents=50",
@@ -596,6 +597,24 @@ test("Root-cause #23 invariants: project session filter, >300KB intact transcrip
       const payload = await fetch(`${bridge.localUrl}${ep}`, { headers: auth }).then((r) => r.json());
       assertNoFloatNumbers(payload, ep);
     }
+
+    // 7. GET /api/v1/models exposes real Antigravity catalog + effort tiers and POST /api/v1/sessions resolves model+effort
+    const modelsPayload = await fetch(`${bridge.localUrl}/api/v1/models`, { headers: auth }).then((r) => r.json());
+    assert.ok(Array.isArray(modelsPayload.models) && modelsPayload.models.some((m) => m.id === "gemini-4-neon"));
+    assert.ok(modelsPayload.models.some((m) => m.id === "claude-opus-5-5"));
+    assert.ok(modelsPayload.models.find((m) => m.id === "gemini-4-neon").efforts.includes("xhigh"));
+
+    const effortSessionRes = await fetch(`${bridge.localUrl}/api/v1/sessions`, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "claude-opus-5-5", effort: "xhigh", prompt: "Audit architecture" }),
+    });
+    assert.equal(effortSessionRes.status, 201);
+    assert.equal(
+      createBodies[createBodies.length - 1].model,
+      "claude-opus-5-5-high",
+      "Unsupported xhigh effort on claude-opus-5-5 must clamp cleanly to high"
+    );
   } finally {
     await bridge.close();
     await new Promise((r) => mockLs.close(r));

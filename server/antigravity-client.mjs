@@ -36,6 +36,140 @@ const MAX_DETAIL_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
 const MAX_BOARD_READ_BYTES = 256 * 1024;
 const GIT_TIMEOUT_MS = 800;
 const PROJECTS_CACHE_TTL_MS = 15_000;
+const EFFORT_SUFFIX_RE = /^(.*)-(xhigh|high|medium|low)$/i;
+const EFFORT_ORDER = ["low", "medium", "high", "xhigh"];
+
+export const DEFAULT_ANTIGRAVITY_MODELS = [
+  {
+    id: "gemini-4-neon",
+    label: "Gemini 4 Neon",
+    provider: "Google",
+    subtitle: "Frontier reasoning & agentic coding",
+    efforts: ["low", "medium", "high", "xhigh"],
+    defaultEffort: "high",
+  },
+  {
+    id: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    provider: "Google",
+    subtitle: "High-speed frontier coding & analysis",
+    efforts: ["low", "medium", "high", "xhigh"],
+    defaultEffort: "high",
+  },
+  {
+    id: "gemini-4-argon",
+    label: "Gemini 4 Argon",
+    provider: "Google",
+    subtitle: "Deep architecture & multi-step tasks",
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "high",
+  },
+  {
+    id: "gemini-4-carbon",
+    label: "Gemini 4 Carbon",
+    provider: "Google",
+    subtitle: "Balanced daily engineering & planning",
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "high",
+  },
+  {
+    id: "gemini-3.8-flash",
+    label: "Gemini 3.8 Flash",
+    provider: "Google",
+    subtitle: "Fast, low-latency everyday coding",
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+  },
+  {
+    id: "claude-opus-5-5",
+    label: "Claude Opus 5.5",
+    provider: "Anthropic",
+    subtitle: "Deepest Claude reasoning & architecture",
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "high",
+  },
+  {
+    id: "claude-sonnet-5-5",
+    label: "Claude Sonnet 5.5",
+    provider: "Anthropic",
+    subtitle: "Fast, high-craft everyday engineering",
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+  },
+  {
+    id: "gpt-oss-120b",
+    label: "GPT-OSS 120B",
+    provider: "Open",
+    subtitle: "Open-weight reasoning model",
+    efforts: ["medium"],
+    defaultEffort: "medium",
+  },
+  {
+    id: "gemini-pro-orchestrator",
+    label: "Orchestrator",
+    provider: "Google",
+    subtitle: "Multi-agent orchestrator routing",
+    efforts: [],
+    defaultEffort: "",
+  },
+];
+
+function formatDiscoveredModelLabel(baseId) {
+  return String(baseId || "")
+    .split("-")
+    .filter(Boolean)
+    .map((part) => {
+      if (/^gpt$/i.test(part)) return "GPT";
+      if (/^oss$/i.test(part)) return "OSS";
+      if (/^\d+(\.\d+)?[a-z]?$/i.test(part)) return part.toUpperCase();
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
+    .join(" ");
+}
+
+function inferModelProvider(baseId) {
+  const lower = String(baseId || "").toLowerCase();
+  if (lower.startsWith("claude")) return "Anthropic";
+  if (lower.startsWith("gpt") || lower.startsWith("o1") || lower.startsWith("o3")) return "Open";
+  return "Google";
+}
+
+export function resolveModelWithEffort(model, effort, catalog = DEFAULT_ANTIGRAVITY_MODELS) {
+  const rawModel = String(model || "").trim();
+  const rawEffort = String(effort || "").trim().toLowerCase();
+  if (!rawModel) return "gemini-4-neon-high";
+
+  const lower = rawModel.toLowerCase();
+  if (lower === "pro" || lower === "flash" || lower === "flash_lite") {
+    return lower;
+  }
+
+  const suffixMatch = EFFORT_SUFFIX_RE.exec(rawModel);
+  const baseId = suffixMatch ? suffixMatch[1] : rawModel;
+  const embeddedEffort = suffixMatch ? suffixMatch[2].toLowerCase() : "";
+  const entry = catalog.find((m) => m.id.toLowerCase() === baseId.toLowerCase());
+
+  if (!entry) {
+    if (rawEffort && EFFORT_ORDER.includes(rawEffort)) {
+      return `${baseId}-${rawEffort}`;
+    }
+    return rawModel;
+  }
+
+  if (!entry.efforts || entry.efforts.length === 0) {
+    return entry.id;
+  }
+
+  const desired = rawEffort || embeddedEffort || entry.defaultEffort || entry.efforts[0];
+  if (entry.efforts.includes(desired)) {
+    return `${entry.id}-${desired}`;
+  }
+  // Clamp cleanly (e.g., xhigh -> high on models whose ceiling is high)
+  if (desired === "xhigh" && entry.efforts.includes("high")) {
+    return `${entry.id}-high`;
+  }
+  return `${entry.id}-${entry.defaultEffort || entry.efforts[entry.efforts.length - 1]}`;
+}
 
 /**
  * Returns true ONLY for genuine Antigravity project IDs (UUIDs/slugs),
@@ -905,7 +1039,7 @@ export function createAntigravityClient(options = {}) {
     };
   }
 
-  async function createSession({ title, prompt, model = "flash", projectId, workspacePath, tags = [] } = {}) {
+  async function createSession({ title, prompt, model = "gemini-4-neon-high", effort = null, projectId, workspacePath, tags = [] } = {}) {
     // NEVER send a filesystem path as projectId to ConversationService/CreateConversation!
     let effectiveProjectId = null;
     let effectiveWorkspace = workspacePath ? String(workspacePath).trim() : null;
@@ -927,8 +1061,9 @@ export function createAntigravityClient(options = {}) {
       ]),
     ];
 
+    const resolvedModel = resolveModelWithEffort(model || "gemini-4-neon-high", effort);
     const body = {
-      model: String(model || "flash"),
+      model: resolvedModel,
       tags: mergedTags,
     };
     if (title && String(title).trim()) body.title = String(title).trim().slice(0, 140);
@@ -993,13 +1128,14 @@ export function createAntigravityClient(options = {}) {
    * referencing the parent session context (`tags: ["mobile", "continue:<id>"]`).
    * When LS is unavailable, persists to local bridge outbox and reports `delivered: false`.
    */
-  async function sendSessionPrompt(sessionId, { prompt, model = "flash", workspacePath = null } = {}) {
+  async function sendSessionPrompt(sessionId, { prompt, model = "gemini-4-neon-high", effort = null, workspacePath = null } = {}) {
     assertSafeId(sessionId, "sessionId");
     const cleanPrompt = String(prompt || "").trim();
     if (!cleanPrompt) {
       return { ok: false, status: 400, error: "Prompt text is required" };
     }
 
+    const resolvedModel = resolveModelWithEffort(model || "gemini-4-neon-high", effort);
     const parentDetail = await getSessionDetail(sessionId, { maxEvents: 6 });
     const parentSession = parentDetail.ok ? parentDetail.session : null;
     const parentTitle = parentSession?.title || sessionId.slice(0, 8);
@@ -1024,7 +1160,7 @@ export function createAntigravityClient(options = {}) {
     const created = await createSession({
       title: `Continue: ${parentTitle}`.slice(0, 120),
       prompt: continuationLines.join("\n"),
-      model,
+      model: resolvedModel,
       projectId: parentProjectId,
       workspacePath: effectiveWorkspace,
       tags: ["mobile", `continue:${sessionId}`, ...existingContinueTags],
@@ -1035,7 +1171,7 @@ export function createAntigravityClient(options = {}) {
         kind: "session_prompt",
         sessionId,
         text: cleanPrompt,
-        model,
+        model: resolvedModel,
         conversationId: created.session.id,
         delivered: true,
         mode: "continuation_conversation",
@@ -1756,6 +1892,62 @@ export function createAntigravityClient(options = {}) {
     return { ok: true, status: 200, refreshed: serverName || "all", ...fresh };
   }
 
+  function listModels() {
+    const map = new Map();
+    for (const m of DEFAULT_ANTIGRAVITY_MODELS) {
+      map.set(m.id, {
+        ...m,
+        efforts: [...m.efforts],
+      });
+    }
+
+    // Merge any additional real model IDs observed in local swarm rosters
+    const observedIds = new Set();
+    try {
+      const swarms = listSwarms({ limit: 15 }).swarms || [];
+      for (const sw of swarms) {
+        for (const mem of sw.members || []) {
+          if (mem.model && typeof mem.model === "string") observedIds.add(mem.model.trim());
+        }
+      }
+    } catch {
+      // ignore local scan errors
+    }
+
+    for (const rawId of observedIds) {
+      if (!rawId || rawId.includes("/") || rawId.includes(" ") || rawId.length > 64) continue;
+      const lower = rawId.toLowerCase();
+      if (lower === "pro" || lower === "flash" || lower === "flash_lite" || lower.includes("-tiered-")) {
+        continue;
+      }
+      const match = EFFORT_SUFFIX_RE.exec(rawId);
+      const baseId = (match ? match[1] : rawId).toLowerCase();
+      const effort = match ? match[2].toLowerCase() : "";
+      if (map.has(baseId)) {
+        const entry = map.get(baseId);
+        if (effort && !entry.efforts.includes(effort)) {
+          entry.efforts.push(effort);
+          entry.efforts.sort((a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b));
+        }
+      } else {
+        map.set(baseId, {
+          id: baseId,
+          label: formatDiscoveredModelLabel(baseId),
+          provider: inferModelProvider(baseId),
+          subtitle: "Detected from local Antigravity sessions",
+          efforts: effort ? [effort] : [],
+          defaultEffort: effort,
+        });
+      }
+    }
+
+    return {
+      models: [...map.values()],
+      defaultModel: "gemini-4-neon-high",
+      efforts: [...EFFORT_ORDER],
+    };
+  }
+
   async function getOverview({ hostName, devicesCount = 0, alertsCount = 0, uptimeSec = 0 } = {}) {
     const [sessRes, projectsRes, pluginsRes, mcpRes] = await Promise.all([
       listSessions({ limit: 40, includeArchived: false }),
@@ -1764,6 +1956,7 @@ export function createAntigravityClient(options = {}) {
       listMcpServers(),
     ]);
     const swarmsRes = listSwarms({ limit: 20 });
+    const modelsRes = listModels();
 
     const runningSessions = sessRes.sessions.filter((s) => s.status === "running");
     const activeSwarms = swarmsRes.swarms.filter((sw) => sw.status === "active" || sw.activeCount > 0);
@@ -1792,6 +1985,8 @@ export function createAntigravityClient(options = {}) {
         devicesPaired: devicesCount,
         alertsCount,
       },
+      models: modelsRes.models,
+      defaultModel: modelsRes.defaultModel,
       activeSessions: runningSessions.slice(0, 6),
       activeSwarms: activeSwarms.slice(0, 5),
       updatedAt: new Date().toISOString(),
@@ -1803,6 +1998,7 @@ export function createAntigravityClient(options = {}) {
     getLastLsReachable: () => lastLsReachable,
     callConversationRpc,
     callLanguageServerRpc,
+    listModels,
     listSessions,
     getSessionDetail,
     createSession,

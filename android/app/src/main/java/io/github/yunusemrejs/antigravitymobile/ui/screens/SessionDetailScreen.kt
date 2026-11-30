@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.yunusemrejs.antigravitymobile.data.ModelCatalogEntry
 import io.github.yunusemrejs.antigravitymobile.data.OutboxEntry
 import io.github.yunusemrejs.antigravitymobile.data.ProjectInfo
 import io.github.yunusemrejs.antigravitymobile.data.SessionDetailResponse
@@ -82,6 +86,7 @@ import io.github.yunusemrejs.antigravitymobile.ui.components.AntigravityLogoMark
 import io.github.yunusemrejs.antigravitymobile.ui.components.ChatComposerPill
 import io.github.yunusemrejs.antigravitymobile.ui.components.ChatTopBar
 import io.github.yunusemrejs.antigravitymobile.ui.components.ComposerOptionsBottomSheet
+import io.github.yunusemrejs.antigravitymobile.ui.components.DEFAULT_ANTIGRAVITY_MODELS
 import io.github.yunusemrejs.antigravitymobile.ui.components.MarkdownText
 import io.github.yunusemrejs.antigravitymobile.ui.components.PulsingLiveDot
 import io.github.yunusemrejs.antigravitymobile.ui.theme.LocalAntigravityStatusColors
@@ -98,7 +103,7 @@ private data class StarterPromptCard(
 private val EMPTY_CHAT_STARTERS = listOf(
     StarterPromptCard(
         title = "Workspace status",
-        subtitle = "Summarize active work & tasks",
+        subtitle = "Active sessions & open tasks",
         prompt = "Give me a concise status summary of the current workspace and open tasks.",
     ),
     StarterPromptCard(
@@ -134,6 +139,7 @@ fun ChatScreen(
     optimisticMessages: List<TranscriptEvent>,
     continuationNote: String?,
     selectedModel: String,
+    availableModels: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
     projects: List<ProjectInfo>,
     composerProject: ProjectInfo?,
     returnToProject: ProjectInfo?,
@@ -216,6 +222,7 @@ fun ChatScreen(
         topBar = {
             ChatTopBar(
                 selectedModel = selectedModel,
+                models = availableModels,
                 showBackArrow = isExistingChat && returnToProject != null,
                 backLabel = returnToProject?.let { "Back to ${it.name}" } ?: "Back",
                 hasRunningActivity = hasRunningActivity,
@@ -514,6 +521,7 @@ fun ChatScreen(
     if (showComposerOptions) {
         ComposerOptionsBottomSheet(
             selectedModel = selectedModel,
+            models = availableModels,
             projects = projects,
             selectedProject = composerProject,
             showProjectPicker = !isExistingChat,
@@ -636,7 +644,7 @@ private fun EmptyChatWelcomeCanvas(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        // Clean 2x2 starter prompt cards
+        // Clean 2x2 starter prompt cards with uniform aligned geometry
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth(),
@@ -644,7 +652,9 @@ private fun EmptyChatWelcomeCanvas(
             for (rowPair in EMPTY_CHAT_STARTERS.chunked(2)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                 ) {
                     for (card in rowPair) {
                         Surface(
@@ -652,10 +662,16 @@ private fun EmptyChatWelcomeCanvas(
                             color = statusColors.surfaceElevated,
                             border = BorderStroke(1.dp, statusColors.borderSubtle),
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .heightIn(min = 84.dp),
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalArrangement = Arrangement.Top,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
                             ) {
                                 Text(
                                     text = card.title,
@@ -665,11 +681,12 @@ private fun EmptyChatWelcomeCanvas(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Spacer(modifier = Modifier.height(3.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = card.subtitle,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    minLines = 2,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )

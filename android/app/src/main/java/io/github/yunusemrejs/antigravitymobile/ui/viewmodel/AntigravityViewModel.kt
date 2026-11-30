@@ -10,6 +10,7 @@ import io.github.yunusemrejs.antigravitymobile.data.AlertItem
 import io.github.yunusemrejs.antigravitymobile.data.BridgeApiClient
 import io.github.yunusemrejs.antigravitymobile.data.CreateSessionRequest
 import io.github.yunusemrejs.antigravitymobile.data.McpServer
+import io.github.yunusemrejs.antigravitymobile.data.ModelCatalogEntry
 import io.github.yunusemrejs.antigravitymobile.data.Overview
 import io.github.yunusemrejs.antigravitymobile.data.PairedDevice
 import io.github.yunusemrejs.antigravitymobile.data.PairingPayload
@@ -30,6 +31,10 @@ import io.github.yunusemrejs.antigravitymobile.data.UnauthorizedBridgeException
 import io.github.yunusemrejs.antigravitymobile.data.UpdateSessionRequest
 import io.github.yunusemrejs.antigravitymobile.data.WarmStartCache
 import io.github.yunusemrejs.antigravitymobile.service.AntigravityMonitorService
+import io.github.yunusemrejs.antigravitymobile.ui.components.DEFAULT_ANTIGRAVITY_MODELS
+import io.github.yunusemrejs.antigravitymobile.ui.components.DEFAULT_ANTIGRAVITY_MODEL_ID
+import io.github.yunusemrejs.antigravitymobile.ui.components.composeModelId
+import io.github.yunusemrejs.antigravitymobile.ui.components.splitModelAndEffort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -72,7 +77,7 @@ data class AntigravityUiState(
 
     // Navigation & Composer Preferences (ChatGPT Mobile Chat-First Architecture)
     val activeSurface: AppSurface = AppSurface.CHAT,
-    val selectedModel: String = "pro",
+    val selectedModel: String = DEFAULT_ANTIGRAVITY_MODEL_ID,
     val composerProject: ProjectInfo? = null,
     val sessionReturnProject: ProjectInfo? = null,
 
@@ -123,6 +128,9 @@ data class AntigravityUiState(
 ) {
     val isPaired: Boolean
         get() = credentials != null
+
+    val availableModels: List<ModelCatalogEntry>
+        get() = overview?.models?.takeIf { it.isNotEmpty() } ?: DEFAULT_ANTIGRAVITY_MODELS
 
     val sidebarFilteredProjects: List<ProjectInfo>
         get() {
@@ -388,8 +396,10 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setSelectedModel(model: String) {
-        val clean = model.trim().lowercase().ifBlank { "pro" }
-        _uiState.update { it.copy(selectedModel = clean) }
+        val catalog = _uiState.value.availableModels
+        val split = splitModelAndEffort(model, catalog)
+        val resolved = composeModelId(split.baseId, split.effort, catalog)
+        _uiState.update { it.copy(selectedModel = resolved) }
     }
 
     fun setComposerProject(project: ProjectInfo?) {
@@ -602,6 +612,10 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         val safeProjectId = project?.projectId?.takeIf { isValidProjectUuid(it) }
         val workspacePath = project?.path?.takeIf { it.isNotBlank() }
 
+        val catalog = _uiState.value.availableModels
+        val split = splitModelAndEffort(model, catalog)
+        val resolvedModel = composeModelId(split.baseId, split.effort, catalog)
+
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingPrompt = true, errorMessage = null) }
             api.createSession(
@@ -609,7 +623,8 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                 CreateSessionRequest(
                     title = title.trim().takeIf { it.isNotEmpty() },
                     prompt = cleanPrompt,
-                    model = model.takeIf { it.isNotBlank() },
+                    model = resolvedModel,
+                    effort = split.effort.takeIf { it.isNotEmpty() },
                     projectId = safeProjectId,
                     workspacePath = workspacePath,
                     tags = buildList {
@@ -674,8 +689,18 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
+        val catalog = _uiState.value.availableModels
+        val split = splitModelAndEffort(model, catalog)
+        val resolvedModel = composeModelId(split.baseId, split.effort, catalog)
+
         viewModelScope.launch {
-            api.sendSessionPrompt(creds, sessionId, cleanPrompt, model.takeIf { it.isNotBlank() })
+            api.sendSessionPrompt(
+                credentials = creds,
+                sessionId = sessionId,
+                prompt = cleanPrompt,
+                model = resolvedModel,
+                effort = split.effort.takeIf { it.isNotEmpty() },
+            )
                 .onSuccess { res ->
                     val caption = when {
                         res.delivered -> "Continued via linked Antigravity turn"
