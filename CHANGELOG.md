@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [1.0.1] - 2026-11-30
 
 ### Added & Improved
+- **CI/CD Pipeline Upgrade (`.github/workflows/`):**
+  - Upgraded `CI` matrix from Node `20`/`22` to Node **`22`/`24`**, `Release` workflow to Node **`24`**, and updated all GitHub Actions to Node 24-native major releases (`actions/checkout@v7`, `actions/setup-node@v7`, `actions/setup-java@v6`, `actions/upload-artifact@v7`, `gradle/actions/setup-gradle@v6`, `softprops/action-gh-release@v3`).
 - **Interactive Remote Approvals, Model Question Answering & Rich Session Completion Notifications (`hooks/`, `server/`, `android/`, `mobile-web/`):**
   - Added a `PreToolUse` hook (`hooks/pre-tool-use.mjs`, matcher `ask_question|run_command`) alongside an upgraded `Stop` hook (`hooks/stop.mjs`) and bridge-side live session transition detector (`running -> idle/question/error`, deduplicated over 20s):
     - **`ask_question` prompts:** Instantly pushes the model's exact question and selectable options to Android without blocking the desktop UI, letting you pick an option or reply directly from the notification shade or in-app banner.
