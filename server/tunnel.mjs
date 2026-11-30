@@ -1,6 +1,7 @@
 /**
  * Local LAN IPv4 discovery and optional Cloudflare Quick Tunnel (`cloudflared`)
- * process manager with strict zombie-free lifecycle cleanup.
+ * process manager with HTTP/2 stability, DoH + HTTPS readiness verification,
+ * crash auto-supervision, and strict zombie-free lifecycle cleanup.
  *
  * Zero runtime dependencies — Node.js >=18 built-ins only.
  */
@@ -11,8 +12,11 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { debugLog } from "./store.mjs";
 
-const TRYCLOUDFLARE_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
+const TRYCLOUDFLARE_RE = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)/i;
+const REGISTERED_RE = /Registered tunnel connection/i;
 const PREFERRED_IFACE_ORDER = ["en0", "wlan0", "eth0", "en1", "wlp", "enp"];
+const MAX_RESTARTS_WINDOW_MS = 10 * 60 * 1000;
+const MAX_RESTARTS_IN_WINDOW = 5;
 
 function isPrivateRfc1918(ip) {
   if (ip.startsWith("192.168.")) return true;
@@ -107,16 +111,89 @@ export function findCloudflaredBinary() {
 }
 
 /**
- * Creates a managed `cloudflared tunnel --url http://127.0.0.1:<port>` controller.
- * Automatically terminates the child process on `stop()` and process exit.
+ * Queries Cloudflare DoH so we verify DNS propagation WITHOUT poisoning
+ * the local OS resolver (`mDNSResponder` / Android) with premature NXDOMAIN negative caches.
+ */
+async function waitForDnsAndHealth(tunnelUrl, hostname, { maxWaitMs = 16_000, isCancelled = () => false } = {}) {
+  const deadline = Date.now() + maxWaitMs;
+  let dohResolved = false;
+  let dohFailures = 0;
+
+  while (Date.now() < deadline && !isCancelled()) {
+    try {
+      const res = await fetch(
+        `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=A`,
+        {
+          headers: { Accept: "application/dns-json" },
+          signal: AbortSignal.timeout(3500),
+        }
+      );
+      if (res.ok) {
+        const doc = await res.json();
+        if (doc?.Status === 0 && Array.isArray(doc?.Answer) && doc.Answer.length > 0) {
+          dohResolved = true;
+          break;
+        }
+      } else {
+        dohFailures += 1;
+      }
+    } catch {
+      dohFailures += 1;
+      // If DoH itself is blocked (e.g. corporate firewall), wait briefly and fall back to direct HTTPS probe
+      if (dohFailures >= 2) break;
+    }
+    await new Promise((r) => setTimeout(r, 900));
+  }
+
+  if (isCancelled()) return { ready: false, dohResolved };
+
+  // Give local recursive DNS a brief beat after DoH reports A records, then confirm live HTTPS 200
+  await new Promise((r) => setTimeout(r, dohResolved ? 700 : 2000));
+
+  while (Date.now() < deadline && !isCancelled()) {
+    try {
+      const health = await fetch(`${tunnelUrl}/api/v1/health`, {
+        method: "GET",
+        signal: AbortSignal.timeout(4000),
+      });
+      if (health.ok) {
+        return { ready: true, dohResolved };
+      }
+    } catch {
+      // keep retrying until deadline
+    }
+    await new Promise((r) => setTimeout(r, 1100));
+  }
+
+  return { ready: false, dohResolved };
+}
+
+/**
+ * Creates a managed `cloudflared tunnel --no-autoupdate --protocol http2 --edge-ip-version 4 --url http://127.0.0.1:<port>` controller.
+ * - Uses HTTP/2 over TCP 443 by default (eliminates QUIC/UDP NAT eviction drops on mobile & home routers).
+ * - Verifies edge registration + DoH DNS propagation + live HTTPS `/api/v1/health` before reporting ready.
+ * - Auto-restarts with exponential backoff if `cloudflared` crashes unexpectedly.
+ * - Automatically terminates the child process on `stop()` and process exit.
  */
 export function createTunnelManager({ port, dataDir, onStatusChange } = {}) {
   let child = null;
   let tunnelUrl = null;
+  let tunnelHost = null;
   let startedAt = null;
   let lastError = null;
   let stopping = false;
+  let desiredRunning = false;
+  let registered = false;
+  let ready = false;
+  let lastTargetPort = port;
   let startPromise = null;
+  let restartTimer = null;
+  let restartTimestamps = [];
+  let recentLogs = [];
+
+  const protocol = String(process.env.AGM_TUNNEL_PROTOCOL || "http2").trim().toLowerCase() === "quic"
+    ? "quic"
+    : "http2";
 
   const emitStatus = () => {
     if (typeof onStatusChange === "function") {
@@ -128,20 +205,44 @@ export function createTunnelManager({ port, dataDir, onStatusChange } = {}) {
     }
   };
 
+  function recordLog(text) {
+    for (const line of String(text || "").split(/\r?\n/)) {
+      const clean = line.trim();
+      if (!clean) continue;
+      recentLogs.push(clean.slice(0, 260));
+      if (recentLogs.length > 12) recentLogs.shift();
+    }
+  }
+
   function getStatus() {
     const binaryPath = findCloudflaredBinary();
+    const running = Boolean(child && !child.killed && child.exitCode === null);
     return {
       available: Boolean(binaryPath),
       binaryPath,
-      running: Boolean(child && !child.killed && child.exitCode === null),
-      url: tunnelUrl,
-      pid: child?.pid || null,
-      startedAt,
+      running,
+      registered: running && registered,
+      ready: running && ready,
+      protocol,
+      url: running ? tunnelUrl : null,
+      pid: running ? child?.pid || null : null,
+      startedAt: running ? startedAt : null,
+      restarts: restartTimestamps.length,
       lastError,
     };
   }
 
+  function clearRestartTimer() {
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  }
+
   function killChildSync() {
+    clearRestartTimer();
+    desiredRunning = false;
+    stopping = true;
     if (!child) return;
     try {
       if (child.exitCode === null && !child.killed) {
@@ -152,17 +253,25 @@ export function createTunnelManager({ port, dataDir, onStatusChange } = {}) {
     }
     child = null;
     tunnelUrl = null;
+    tunnelHost = null;
+    registered = false;
+    ready = false;
   }
 
   const onProcessExit = () => killChildSync();
   process.once("exit", onProcessExit);
 
   async function stop() {
+    desiredRunning = false;
     stopping = true;
+    clearRestartTimer();
     const proc = child;
     child = null;
     tunnelUrl = null;
+    tunnelHost = null;
     startedAt = null;
+    registered = false;
+    ready = false;
     startPromise = null;
 
     if (!proc || proc.exitCode !== null) {
@@ -201,9 +310,32 @@ export function createTunnelManager({ port, dataDir, onStatusChange } = {}) {
     return { ok: true, stopped: true };
   }
 
-  async function start({ targetPort = port, timeoutMs = 20000 } = {}) {
+  function scheduleAutoRestart() {
+    if (!desiredRunning || stopping) return;
+    const now = Date.now();
+    restartTimestamps = restartTimestamps.filter((ts) => now - ts < MAX_RESTARTS_WINDOW_MS);
+    if (restartTimestamps.length >= MAX_RESTARTS_IN_WINDOW) {
+      lastError = `cloudflared exited repeatedly (${MAX_RESTARTS_IN_WINDOW} times in 10m); auto-restart paused. Click Start Tunnel to retry.`;
+      debugLog(dataDir, "tunnel", lastError);
+      desiredRunning = false;
+      emitStatus();
+      return;
+    }
+    restartTimestamps.push(now);
+    const delayMs = Math.min(15_000, 2000 * Math.pow(2, restartTimestamps.length - 1));
+    debugLog(dataDir, "tunnel", `Scheduling cloudflared auto-restart in ${delayMs}ms (attempt ${restartTimestamps.length})`);
+    clearRestartTimer();
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (!desiredRunning || stopping) return;
+      start({ targetPort: lastTargetPort }).catch(() => undefined);
+    }, delayMs);
+    restartTimer.unref?.();
+  }
+
+  async function start({ targetPort = port, timeoutMs = 35_000, skipReadinessProbe = false } = {}) {
     if (child && child.exitCode === null && tunnelUrl) {
-      return { ok: true, url: tunnelUrl, pid: child.pid, reused: true };
+      return { ok: true, url: tunnelUrl, pid: child.pid, reused: true, ready, protocol };
     }
     if (startPromise) return startPromise;
 
@@ -221,13 +353,29 @@ export function createTunnelManager({ port, dataDir, onStatusChange } = {}) {
       return { ok: false, error: lastError };
     }
 
+    clearRestartTimer();
+    lastTargetPort = numericPort;
+    desiredRunning = true;
     stopping = false;
     lastError = null;
     tunnelUrl = null;
+    tunnelHost = null;
+    registered = false;
+    ready = false;
+    recentLogs = [];
 
     startPromise = new Promise((resolve) => {
       const localTarget = `http://127.0.0.1:${numericPort}`;
-      const args = ["tunnel", "--no-autoupdate", "--url", localTarget];
+      const args = [
+        "tunnel",
+        "--no-autoupdate",
+        "--protocol",
+        protocol,
+        "--edge-ip-version",
+        "4",
+        "--url",
+        localTarget,
+      ];
       const proc = spawn(binaryPath, args, {
         stdio: ["ignore", "pipe", "pipe"],
         shell: false,
@@ -237,22 +385,65 @@ export function createTunnelManager({ port, dataDir, onStatusChange } = {}) {
       startedAt = new Date().toISOString();
 
       let settled = false;
+      let readinessStarted = false;
+      let regGraceTimer = null;
+
       const finish = (result) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (regGraceTimer) clearTimeout(regGraceTimer);
         startPromise = null;
         emitStatus();
         resolve(result);
       };
 
+      const beginReadinessCheck = async () => {
+        if (readinessStarted || settled || !tunnelUrl || !tunnelHost) return;
+        readinessStarted = true;
+        if (skipReadinessProbe) {
+          ready = true;
+          debugLog(dataDir, "tunnel", `Cloudflare tunnel ready (${protocol}): ${tunnelUrl}`);
+          finish({ ok: true, url: tunnelUrl, pid: proc.pid, ready: true, protocol });
+          return;
+        }
+        const remainingMs = Math.max(5000, timeoutMs - 8000);
+        const probe = await waitForDnsAndHealth(tunnelUrl, tunnelHost, {
+          maxWaitMs: Math.min(18_000, remainingMs),
+          isCancelled: () => settled || stopping || child !== proc,
+        });
+        if (settled || stopping || child !== proc) return;
+        ready = probe.ready;
+        debugLog(
+          dataDir,
+          "tunnel",
+          `Cloudflare tunnel live (${protocol}, doh=${probe.dohResolved}, https200=${probe.ready}): ${tunnelUrl}`
+        );
+        finish({ ok: true, url: tunnelUrl, pid: proc.pid, ready: probe.ready, protocol });
+      };
+
       const onOutput = (chunk) => {
         const text = chunk.toString("utf8");
+        recordLog(text);
         const match = TRYCLOUDFLARE_RE.exec(text);
         if (match && !tunnelUrl) {
           tunnelUrl = match[0];
-          debugLog(dataDir, "tunnel", `Cloudflare tunnel ready: ${tunnelUrl}`);
-          finish({ ok: true, url: tunnelUrl, pid: proc.pid });
+          tunnelHost = match[1];
+          debugLog(dataDir, "tunnel", `Cloudflare tunnel URL assigned (${protocol}): ${tunnelUrl}`);
+          emitStatus();
+          // Fallback if a custom/mock cloudflared prints URL without `Registered tunnel connection`
+          regGraceTimer = setTimeout(() => {
+            if (!settled && tunnelUrl && !readinessStarted) {
+              beginReadinessCheck();
+            }
+          }, 3500);
+          regGraceTimer.unref?.();
+        }
+        if (REGISTERED_RE.test(text)) {
+          registered = true;
+          if (tunnelUrl) {
+            beginReadinessCheck();
+          }
         }
       };
 
@@ -261,30 +452,45 @@ export function createTunnelManager({ port, dataDir, onStatusChange } = {}) {
 
       proc.once("error", (err) => {
         lastError = `Failed to start cloudflared: ${err.message}`;
-        child = null;
-        tunnelUrl = null;
+        if (child === proc) {
+          child = null;
+          tunnelUrl = null;
+          tunnelHost = null;
+          registered = false;
+          ready = false;
+        }
         debugLog(dataDir, "tunnel", lastError);
         finish({ ok: false, error: lastError });
       });
 
       proc.once("exit", (code, signal) => {
         const wasSettled = settled;
-        child = null;
-        tunnelUrl = null;
-        startedAt = null;
+        const wasActive = child === proc;
+        if (wasActive) {
+          child = null;
+          tunnelUrl = null;
+          tunnelHost = null;
+          startedAt = null;
+          registered = false;
+          ready = false;
+        }
         if (!stopping) {
-          lastError = `cloudflared exited unexpectedly (code=${code}, signal=${signal})`;
+          const errTail = recentLogs.filter((l) => /\bERR\b|\berror\b|\bfailed\b/i.test(l)).slice(-2).join(" | ");
+          lastError = `cloudflared exited unexpectedly (code=${code}, signal=${signal})${errTail ? `: ${errTail}` : ""}`;
           debugLog(dataDir, "tunnel", lastError);
         }
         if (!wasSettled) {
           finish({ ok: false, error: lastError || "cloudflared exited before producing a URL" });
         } else {
           emitStatus();
+          if (wasActive && desiredRunning && !stopping) {
+            scheduleAutoRestart();
+          }
         }
       });
 
       const timer = setTimeout(async () => {
-        lastError = `Timed out waiting for cloudflared tunnel URL after ${timeoutMs}ms`;
+        lastError = `Timed out waiting for cloudflared tunnel readiness after ${timeoutMs}ms`;
         debugLog(dataDir, "tunnel", lastError);
         await stop();
         finish({ ok: false, error: lastError });

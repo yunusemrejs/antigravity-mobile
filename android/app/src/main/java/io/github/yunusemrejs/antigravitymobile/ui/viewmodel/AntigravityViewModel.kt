@@ -1,6 +1,9 @@
 package io.github.yunusemrejs.antigravitymobile.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
@@ -197,9 +200,31 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     private var pairingJob: Job? = null
     private var continuationPollJob: Job? = null
     private var reconnectAttempt: Int = 0
+    @Volatile
+    private var lastSseActivityMs: Long = 0L
+    private var networkCallbackRegistered: Boolean = false
+    private val connectivityManager: ConnectivityManager? =
+        application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            viewModelScope.launch {
+                val creds = _uiState.value.credentials ?: return@launch
+                val stale = System.currentTimeMillis() - lastSseActivityMs > 15_000L
+                if (_uiState.value.streamState != StreamConnectionState.CONNECTED || stale) {
+                    reconnectAttempt = 0
+                    startStream(creds)
+                    refreshAll()
+                }
+            }
+        }
+    }
 
     init {
         AntigravityMonitorService.ensureChannels(application)
+        runCatching {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        }
         val saved = tokenStore.load()
         if (saved != null) {
             val cached = warmCache.load()
@@ -1245,6 +1270,16 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     // Live SSE Stream Lifecycle
     // -----------------------------------------------------------------------
 
+    fun onAppForegrounded() {
+        val creds = _uiState.value.credentials ?: return
+        val isStale = lastSseActivityMs == 0L || System.currentTimeMillis() - lastSseActivityMs > 25_000L
+        if (_uiState.value.streamState != StreamConnectionState.CONNECTED || isStale) {
+            reconnectAttempt = 0
+            startStream(creds)
+        }
+        refreshAll()
+    }
+
     private fun connectAndHydrate(creds: StoredCredentials) {
         refreshAll()
         startStream(creds)
@@ -1266,9 +1301,11 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
             credentials = creds,
             onOpen = {
                 reconnectAttempt = 0
+                lastSseActivityMs = System.currentTimeMillis()
                 _uiState.update { it.copy(streamState = StreamConnectionState.CONNECTED) }
             },
             onEvent = { event ->
+                lastSseActivityMs = System.currentTimeMillis()
                 viewModelScope.launch { ingestSseEvent(event) }
             },
             onFailure = { _, statusCode ->
@@ -1394,6 +1431,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 AntigravityMonitorService.cancelAlertNotification(getApplication(), resolved.id)
             }
+            is SseEvent.Heartbeat -> Unit
             is SseEvent.Unknown -> Unit
         }
     }
@@ -1512,6 +1550,10 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     override fun onCleared() {
+        if (networkCallbackRegistered) {
+            runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+            networkCallbackRegistered = false
+        }
         continuationPollJob?.cancel()
         stopStream()
         super.onCleared()

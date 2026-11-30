@@ -67,18 +67,25 @@ class BridgeApiClient(
     private val etagCache = ConcurrentHashMap<String, CachedEtagEntry>()
 
     // OkHttp transparently negotiates and decompresses `Accept-Encoding: gzip` when the header
-    // is not overridden manually, while ConnectionPool reuses warm TLS/TCP sockets.
+    // is not overridden manually, while ConnectionPool + HTTP/2 PING frames keep Cloudflare Tunnel
+    // and 4G/5G NAT sockets alive without silent idle drops.
     private val restClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(transportSecurityInterceptor)
         .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
+    // Server emits SSE `heartbeat` frames every 10s; a 35s readTimeout + 20s HTTP/2 pingInterval
+    // detects dead cellular/Cloudflare NAT sockets quickly instead of hanging forever on a zombie stream.
     private val sseClient: OkHttpClient = restClient.newBuilder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     // Dedicated fail-fast client for QR pairing so unreachable LAN IPs never freeze re-scanning

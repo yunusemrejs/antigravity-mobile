@@ -1552,6 +1552,27 @@ function setSseStatus(status) {
   renderDiagnostics();
 }
 
+let lastSseActivityAt = 0;
+let sseWatchdogTimer = null;
+
+function stopSseWatchdog() {
+  if (sseWatchdogTimer) {
+    clearInterval(sseWatchdogTimer);
+    sseWatchdogTimer = null;
+  }
+}
+
+function startSseWatchdog() {
+  stopSseWatchdog();
+  sseWatchdogTimer = setInterval(() => {
+    if (!state.auth || document.hidden || navigator.onLine === false) return;
+    if (lastSseActivityAt > 0 && Date.now() - lastSseActivityAt > 30000) {
+      sseRetryDelay = 1000;
+      connectSse();
+    }
+  }, 10000);
+}
+
 function connectSse() {
   if (!state.auth?.token || !state.auth?.baseUrl) return;
   if (eventSource) {
@@ -1576,7 +1597,9 @@ function connectSse() {
 
   eventSource.onopen = () => {
     sseRetryDelay = 1200;
+    lastSseActivityAt = Date.now();
     setSseStatus('live');
+    startSseWatchdog();
   };
 
   eventSource.onerror = () => {
@@ -1589,7 +1612,9 @@ function connectSse() {
   };
 
   const handleEventPayload = (eventType, rawData) => {
+    lastSseActivityAt = Date.now();
     setSseStatus('live');
+    if (eventType === 'heartbeat') return;
     state.lastSyncAt = Date.now();
     let data = null;
     try {
@@ -1664,6 +1689,7 @@ function scheduleSseReconnect() {
 }
 
 function stopLiveSync() {
+  stopSseWatchdog();
   if (eventSource) {
     try { eventSource.close(); } catch { /* ignore */ }
     eventSource = null;
@@ -5185,6 +5211,7 @@ function bindEvents() {
   });
   window.addEventListener('online', () => {
     if (state.auth) {
+      sseRetryDelay = 1000;
       connectSse();
       syncAll({ silent: true }).catch(() => undefined);
     }
@@ -5194,7 +5221,11 @@ function bindEvents() {
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && state.auth) {
-      if (state.sseStatus !== 'live') connectSse();
+      const isStale = !lastSseActivityAt || Date.now() - lastSseActivityAt > 25000;
+      if (state.sseStatus !== 'live' || isStale) {
+        sseRetryDelay = 1000;
+        connectSse();
+      }
       syncAll({ silent: true }).catch(() => undefined);
     }
   });

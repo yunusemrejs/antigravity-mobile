@@ -18,6 +18,19 @@ export function getDataDir(explicitDir) {
   if (explicitDir) return path.resolve(explicitDir);
   if (process.env.AGM_DATA_DIR) return path.resolve(process.env.AGM_DATA_DIR);
   if (process.env.PLUGIN_DATA) return path.resolve(process.env.PLUGIN_DATA);
+  // Align CLI + hooks with Antigravity's persistent plugin_data dir when installed as a plugin
+  const pluginDataDir = path.join(
+    os.homedir(),
+    ".gemini",
+    "antigravity",
+    "plugin_data",
+    "antigravity-mobile"
+  );
+  try {
+    if (fs.existsSync(pluginDataDir)) return pluginDataDir;
+  } catch {
+    // fall through
+  }
   return path.join(os.homedir(), ".antigravity-mobile");
 }
 

@@ -491,5 +491,8 @@ class ModelsSerializationTest {
         assertEquals(listOf("LAN Wi-Fi", "Cloudflare Tunnel"), resolvedAlert.options)
         assertEquals("LAN Wi-Fi", resolvedAlert.resolution?.answer)
         assertEquals("continuation_conversation", resolvedAlert.resolution?.deliveryMode)
+
+        val hb = SseEvent.decode("heartbeat", """{"ts":1795998623021}""").getOrThrow()
+        assertTrue(hb is SseEvent.Heartbeat)
     }
 }

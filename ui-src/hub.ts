@@ -293,7 +293,7 @@ function render() {
           <span class="dot ${antigravity.lsConnected ? "ok" : "warn"}"></span>
           <span>Antigravity LS</span>
         </div>
-        <div class="pill-val">${antigravity.lsConnected ? `Connected (${antigravity.sessionsCount} sess · ${antigravity.activeSwarmsCount} swarms)` : `Brain Read-Only (${antigravity.sessionsCount})`}</div>
+        <div class="pill-val">${antigravity.lsConnected ? `Connected (${antigravity.sessionsCount} sess · ${antigravity.activeSwarmsCount} swarms)` : `Read-Only · Run link-ls (${antigravity.sessionsCount})`}</div>
       </div>
       <div class="pill-card">
         <div class="pill-head">

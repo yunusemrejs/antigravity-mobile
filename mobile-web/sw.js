@@ -1,4 +1,4 @@
-const CACHE_NAME = 'agm-pwa-v10';
+const CACHE_NAME = 'agm-pwa-v11';
 const SHELL_ASSETS = [
   './',
   './index.html',

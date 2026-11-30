@@ -14,6 +14,7 @@ import {
   getDataDir,
   ensureDir,
   getServerConfig,
+  saveServerConfig,
   readJsonSafe,
   appendAlert,
   getAlerts,
@@ -218,7 +219,8 @@ const TOOLS = [
 
 // --- In-process bridge controller state ---
 let activeBridge = null;
-let desiredMode = "local"; // safe loopback-only default; lan/tunnel require explicit user opt-in
+const initialCfg = getServerConfig(DATA_DIR);
+let desiredMode = ["local", "lan", "tunnel"].includes(initialCfg?.lastMode) ? initialCfg.lastMode : "local";
 let activePairing = null;
 let lastNotice = null;
 let lastTunnelError = null;
@@ -238,19 +240,26 @@ function normalizeMode(raw, fallback = desiredMode) {
   return fallback;
 }
 
-async function ensureBridgeRunning({ mode, port } = {}) {
-  const targetMode = normalizeMode(mode, desiredMode);
+async function ensureBridgeRunning({ mode, port, explicitMode = false } = {}) {
+  const tunnelCurrentlyActive = Boolean(activeBridge?.tunnel?.getStatus()?.running);
+  // Never silently kill a live Cloudflare Tunnel when re-opening the hub without an explicit mode change
+  const fallbackMode = tunnelCurrentlyActive ? "tunnel" : desiredMode;
+  const targetMode = normalizeMode(mode, fallbackMode);
   const needLan = targetMode === "lan";
   const requestedPort =
     typeof port === "number" && Number.isInteger(port) && port >= 0 && port <= 65535
       ? port
       : activeBridge?.port ?? DEFAULT_PORT;
 
-  // Restart if mode requires switching bind host between 127.0.0.1 and 0.0.0.0
+  // NEVER restart a LAN-bound (0.0.0.0) bridge just to enable Cloudflare Tunnel —
+  // 0.0.0.0 already serves 127.0.0.1:<port> for cloudflared without disconnecting live phones!
+  // Only restart when upgrading from loopback -> LAN (127.0.0.1 -> 0.0.0.0), downgrading explicitly to local, or changing port.
   if (activeBridge) {
     const currentlyLan = activeBridge.host === "0.0.0.0";
     const portChanged = typeof port === "number" && port !== 0 && port !== activeBridge.port;
-    if (currentlyLan !== needLan || portChanged) {
+    const mustUpgradeToLan = needLan && !currentlyLan;
+    const mustDowngradeToLocal = explicitMode && targetMode === "local" && currentlyLan;
+    if (mustUpgradeToLan || mustDowngradeToLocal || portChanged) {
       await stopBridge();
     }
   }
@@ -276,6 +285,11 @@ async function ensureBridgeRunning({ mode, port } = {}) {
   }
 
   desiredMode = targetMode;
+  try {
+    saveServerConfig(DATA_DIR, { lastMode: targetMode });
+  } catch {
+    // non-fatal
+  }
   lastTunnelError = null;
 
   if (targetMode === "tunnel") {
@@ -286,7 +300,7 @@ async function ensureBridgeRunning({ mode, port } = {}) {
     } else {
       lastNotice = null;
     }
-  } else if (activeBridge.tunnel.getStatus().running && targetMode !== "tunnel") {
+  } else if (explicitMode && activeBridge.tunnel.getStatus().running && targetMode !== "tunnel") {
     await activeBridge.tunnel.stop();
   }
 
@@ -491,9 +505,10 @@ async function dispatchExternalNotifyIfRunning(payload) {
 async function handleToolCall(name, args = {}) {
   try {
     if (name === "agm_open_mobile_hub") {
-      const requestedMode = normalizeMode(args.mode, desiredMode);
+      const hasExplicitMode = args.mode === "lan" || args.mode === "tunnel" || args.mode === "local";
+      const requestedMode = normalizeMode(args.mode, activeBridge?.tunnel?.getStatus()?.running ? "tunnel" : desiredMode);
       const requestedPort = typeof args.port === "number" ? args.port : undefined;
-      await ensureBridgeRunning({ mode: requestedMode, port: requestedPort });
+      await ensureBridgeRunning({ mode: requestedMode, port: requestedPort, explicitMode: hasExplicitMode });
       generateFreshPairing(requestedMode);
       const snap = await buildHubSnapshot({ ensureRunning: false, ensureQr: false });
       const summary = [
@@ -501,7 +516,7 @@ async function handleToolCall(name, args = {}) {
         snap.pairing
           ? `Pairing code: ${snap.pairing.code} (single-use, expires in ${snap.pairing.ttlSeconds}s).`
           : "",
-        `Paired devices: ${snap.devices.length} | Live SSE clients: ${snap.bridge.sseClients}.`,
+        `Paired devices: ${snap.devices.length} | Live SSE clients: ${snap.bridge.sseClients} | Antigravity LS: ${snap.antigravity.lsConnected ? "connected" : "unlinked (run antigravity-mobile link-ls to enable mobile prompts)"}.`,
       ]
         .filter(Boolean)
         .join(" ");
@@ -509,9 +524,10 @@ async function handleToolCall(name, args = {}) {
     }
 
     if (name === "agm_pair_device") {
-      const mode = normalizeMode(args.mode, "local");
+      const hasExplicitMode = args.mode === "lan" || args.mode === "tunnel" || args.mode === "local";
+      const mode = normalizeMode(args.mode, activeBridge?.tunnel?.getStatus()?.running ? "tunnel" : "local");
       const port = typeof args.port === "number" ? args.port : undefined;
-      await ensureBridgeRunning({ mode, port });
+      await ensureBridgeRunning({ mode, port, explicitMode: hasExplicitMode });
       const pairing = generateFreshPairing(mode);
       const st = activeBridge.getStatus();
       const text = [
@@ -667,16 +683,18 @@ async function handleToolCall(name, args = {}) {
         return okResult("bridge stopped", snap);
       }
       if (act === "generate_qr") {
-        const mode = normalizeMode(args.mode, desiredMode);
-        await ensureBridgeRunning({ mode, port: args.port });
+        const hasExplicitMode = args.mode === "lan" || args.mode === "tunnel" || args.mode === "local";
+        const mode = normalizeMode(args.mode, activeBridge?.tunnel?.getStatus()?.running ? "tunnel" : desiredMode);
+        await ensureBridgeRunning({ mode, port: args.port, explicitMode: hasExplicitMode });
         generateFreshPairing(mode);
         const snap = await buildHubSnapshot({ ensureRunning: false, ensureQr: false });
         return okResult("qr regenerated", snap);
       }
       if (act === "toggle_tunnel") {
         const currentlyActive = Boolean(activeBridge?.tunnel?.getStatus()?.running);
-        const nextMode = currentlyActive ? "local" : "tunnel";
-        await ensureBridgeRunning({ mode: nextMode });
+        const fallbackNonTunnel = activeBridge?.host === "0.0.0.0" ? "lan" : "local";
+        const nextMode = currentlyActive ? fallbackNonTunnel : "tunnel";
+        await ensureBridgeRunning({ mode: nextMode, explicitMode: true });
         generateFreshPairing(nextMode);
         const snap = await buildHubSnapshot({ ensureRunning: false, ensureQr: false });
         return okResult(currentlyActive ? "tunnel stopped" : "tunnel started", snap);

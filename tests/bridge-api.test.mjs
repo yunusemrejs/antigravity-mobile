@@ -949,7 +949,7 @@ test("interactive notifications: live PreToolUse approval-wait, ask_question ans
       conversationId: "conv-hook-1",
       toolCall: { name: "run_command", args: { CommandLine: "ls -la" } },
     });
-    assert.deepEqual(JSON.parse(harmlessOut.trim()), {});
+    assert.deepEqual(JSON.parse(harmlessOut.trim()), { decision: "allow" });
 
     const askHookOut = await runHookAsync("pre-tool-use.mjs", {
       conversationId: "conv-hook-1",
@@ -959,7 +959,7 @@ test("interactive notifications: live PreToolUse approval-wait, ask_question ans
         args: { questions: [{ question: "Proceed with staging deploy?", options: ["Yes", "Hold"] }] },
       },
     });
-    assert.deepEqual(JSON.parse(askHookOut.trim()), {});
+    assert.deepEqual(JSON.parse(askHookOut.trim()), { decision: "allow" });
 
     const transcriptFile = path.join(dataDir, "sample-transcript.jsonl");
     fs.writeFileSync(
@@ -974,6 +974,28 @@ test("interactive notifications: live PreToolUse approval-wait, ask_question ans
       terminationReason: "STOP",
     });
     assert.deepEqual(JSON.parse(stopOut.trim()), {});
+
+    // 6. Dynamic in-memory LS context linking (/api/v1/internal/ls-context) -> transitions lsConnected=true
+    const linkRes = await fetch(`${bridge.localUrl}/api/v1/internal/ls-context`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        lsAddress: `127.0.0.1:${mockLs.address().port}`,
+        csrfToken: "dynamic_csrf_token_test_1234",
+        projectId: "proj-linked-1",
+      }),
+    }).then((r) => r.json());
+    assert.equal(linkRes.ok, true);
+    assert.equal(linkRes.lsConfigured, true);
+    assert.equal(linkRes.lsConnected, true);
+
+    // Negative check: non-loopback LS address must be rejected with 400
+    const badLink = await fetch(`${bridge.localUrl}/api/v1/internal/ls-context`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ lsAddress: "8.8.8.8:5387", csrfToken: "dynamic_csrf_token_test_1234" }),
+    });
+    assert.equal(badLink.status, 400);
 
     // Verify hooks posted both alerts cleanly into bridge store
     const alertsAfterHooks = await fetch(`${bridge.localUrl}/api/v1/alerts`, { headers: auth }).then((r) => r.json());

@@ -18,6 +18,7 @@ Follow this concise runbook whenever the user wants to pair an Android phone or 
    - Use `"local"` for `localhost` testing or `adb reverse tcp:18765 tcp:18765`.
 2. **Open the interactive Side Pane Hub (preferred in Antigravity):**
    - Call `agm_open_mobile_hub({ mode })` so the user gets the live scannable SVG QR code, 5-minute countdown timer, 8-char manual code (`XXXX-XXXX`), and LAN/Tunnel switcher directly in the Side Pane.
+   - **Enable live mobile prompt dispatch:** Antigravity injects `ANTIGRAVITY_LS_ADDRESS` into terminal commands rather than stdio MCP servers. If `agm_open_mobile_hub` or `agm_bridge_status` reports `lsConnected: false`, immediately run `antigravity-mobile link-ls` (which registers the LS connection strictly in RAM on loopback so mobile prompts execute live via `ConversationService` without writing any token to disk).
 3. **Or return a direct pairing payload in chat:**
    - Call `agm_pair_device({ mode })` and share:
      - The manual 8-char code (`XXXX-XXXX`) and expiry time.

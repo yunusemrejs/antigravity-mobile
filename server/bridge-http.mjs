@@ -54,7 +54,7 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_MOBILE_WEB_DIR = path.resolve(__dirname, "../mobile-web");
 const DEFAULT_PORT = 18765;
 const MAX_BODY_BYTES = 128 * 1024;
-const SSE_HEARTBEAT_MS = 15_000;
+const SSE_HEARTBEAT_MS = 10_000;
 const SSE_POLL_MS = 3_000;
 const SERVICE_VERSION = "1.0.1";
 export const PROMPT_RATE_LIMIT_MAX = 20;
@@ -621,9 +621,11 @@ export async function startBridgeServer(options = {}) {
   function startSseBackgroundLoops() {
     if (!heartbeatTimer) {
       heartbeatTimer = setInterval(() => {
+        const now = Date.now();
+        const frame = `event: heartbeat\ndata: {"ts":${now}}\n\n`;
         for (const [cid, entry] of sseClients.entries()) {
           try {
-            entry.res.write(`: heartbeat ${Date.now()}\n\n`);
+            entry.res.write(frame);
           } catch {
             sseClients.delete(cid);
           }
@@ -837,7 +839,7 @@ export async function startBridgeServer(options = {}) {
 
     // 1. Public health check
     if (method === "GET" && pathname === "/api/v1/health") {
-      const tunStatus = tunnel?.getStatus() || { running: false, url: null };
+      const tunStatus = tunnel?.getStatus() || { running: false, url: null, ready: false, protocol: "http2" };
       return sendJson(req, res, 200, {
         ok: true,
         service: "antigravity-mobile",
@@ -847,6 +849,9 @@ export async function startBridgeServer(options = {}) {
         lsConfigured: client.getLsConfigured(),
         lsConnected: client.getLastLsReachable() ?? client.getLsConfigured(),
         tunnelActive: Boolean(tunStatus.running && tunStatus.url),
+        tunnelReady: Boolean(tunStatus.ready),
+        tunnelProtocol: tunStatus.protocol || "http2",
+        sseClients: sseClients.size,
         uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
         time: new Date().toISOString(),
       });
@@ -985,6 +990,51 @@ export async function startBridgeServer(options = {}) {
       return;
     }
 
+    // 3c. Loopback-only in-memory Antigravity LS context binding (strictly RAM-only, never persisted/logged)
+    if (method === "POST" && pathname === "/api/v1/internal/ls-context") {
+      if (!isLoopbackIp(req.socket?.remoteAddress)) {
+        return sendJson(req, res, 403, { ok: false, error: "Forbidden: loopback only" });
+      }
+      const provided = req.headers["x-agm-internal-secret"];
+      if (!verifyInternalSecret(provided, dataDir)) {
+        return sendJson(req, res, 401, { ok: false, error: "Invalid internal secret" });
+      }
+      const body = await readJsonBody(req);
+      const updated = client.updateLsContext({
+        lsAddress: body.lsAddress,
+        csrfToken: body.csrfToken,
+        lsVersion: body.lsVersion,
+        projectId: body.projectId,
+      });
+      if (!updated.ok) {
+        return sendJson(req, res, 400, {
+          ok: false,
+          error: updated.error || "Invalid Antigravity LS context",
+        });
+      }
+      const probe = await client.probeLsHealth();
+      invalidateReadCache();
+      try {
+        const devices = listDevices(dataDir).filter((d) => !d.revoked);
+        const alerts = getAlerts(dataDir, 30);
+        const overview = await client.getOverview({
+          hostName,
+          devicesCount: devices.length,
+          alertsCount: alerts.length,
+          uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
+        });
+        broadcastSse("overview", overview);
+      } catch {
+        // non-fatal
+      }
+      debugLog(dataDir, "ls", `Linked Antigravity LS context in memory (lsConnected=${probe.lsConnected})`);
+      return sendJson(req, res, 200, {
+        ok: true,
+        lsConfigured: probe.lsConfigured,
+        lsConnected: probe.lsConnected,
+      });
+    }
+
     // 4. All remaining /api/v1/* endpoints require Bearer device auth
     const isStreamRoute = method === "GET" && pathname === "/api/v1/stream";
     const device = authenticateRequest(req, urlObj, isStreamRoute);
@@ -1000,13 +1050,19 @@ export async function startBridgeServer(options = {}) {
 
     // 5. Real-time SSE stream
     if (isStreamRoute) {
+      req.setTimeout(0);
+      res.setTimeout(0);
+      req.socket?.setKeepAlive?.(true, 15_000);
+      req.socket?.setNoDelay?.(true);
+
       applyCommonHeaders(req, res);
       res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Cache-Control", "no-cache, no-store, no-transform");
       res.setHeader("Connection", "keep-alive");
       res.setHeader("X-Accel-Buffering", "no");
       res.writeHead(200);
-      res.write(`retry: 3000\n\n`);
+      res.flushHeaders?.();
+      res.write(`retry: 2000\nevent: heartbeat\ndata: {"ts":${Date.now()}}\n\n`);
 
       const clientId = `sse_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       sseClients.set(clientId, {
@@ -1582,6 +1638,12 @@ export async function startBridgeServer(options = {}) {
       }
     }
   });
+
+  // Prevent Node.js default 5-minute requestTimeout from killing SSE streams and
+  // keep idle keep-alive sockets open longer than Cloudflare Tunnel's origin pool (prevents 502/EOF).
+  server.requestTimeout = 0;
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   await new Promise((resolve, reject) => {
     server.once("error", reject);

@@ -731,6 +731,7 @@ sealed interface SseEvent {
     data class SwarmUpdated(val payload: SwarmUpdatePayload) : SseEvent
     data class AlertReceived(val alert: AlertItem) : SseEvent
     data class AlertResolved(val alert: AlertItem) : SseEvent
+    data class Heartbeat(val rawData: String) : SseEvent
     data class Unknown(val eventName: String, val rawData: String) : SseEvent
 
     companion object {
@@ -742,6 +743,7 @@ sealed interface SseEvent {
                     "swarm_update" -> SwarmUpdated(json.decodeFromString<SwarmUpdatePayload>(data))
                     "alert" -> AlertReceived(json.decodeFromString<AlertItem>(data))
                     "alert_resolved" -> AlertResolved(json.decodeFromString<AlertItem>(data))
+                    "heartbeat" -> Heartbeat(data)
                     else -> Unknown(eventType.orEmpty().ifBlank { "message" }, data)
                 }
             }

@@ -9,6 +9,7 @@
  *   doctor    [--port 18765]
  *   pair      [--lan|--tunnel|--local] [--port 18765]
  *   start     [--lan|--tunnel|--local] [--port 18765]
+ *   link-ls   [--port 18765]
  *   status    [--port 18765]
  *   devices   [--all]
  *   revoke    <device-id>
@@ -20,7 +21,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { getDataDir, readJsonSafe, getServerConfig } from "../server/store.mjs";
-import { listDevices, revokeDevice } from "../server/auth-pairing.mjs";
+import { listDevices, revokeDevice, getInternalSecret } from "../server/auth-pairing.mjs";
 import { renderQrAscii } from "../server/qr-svg.mjs";
 import { detectLanIps, findCloudflaredBinary } from "../server/tunnel.mjs";
 
@@ -614,6 +615,54 @@ function cmdRevoke(positional, flags) {
   console.log(`Revoked device ${deviceId} at ${res.revokedAt}. Its Bearer token is immediately invalid.`);
 }
 
+async function linkLsToRunningBridge({ port, dataDir } = {}) {
+  const lsAddress = String(process.env.ANTIGRAVITY_LS_ADDRESS || "").trim();
+  const csrfToken = String(process.env.ANTIGRAVITY_CSRF_TOKEN || "").trim();
+  if (!lsAddress || !csrfToken) {
+    return {
+      ok: false,
+      error: "Run `antigravity-mobile link-ls` from an Antigravity terminal (ANTIGRAVITY_LS_ADDRESS/CSRF env vars are not set in this shell).",
+    };
+  }
+  const runtime = readJsonSafe(path.join(dataDir, "bridge-runtime.json"), null);
+  const effectivePort = Number(port || process.env.AGM_PORT || runtime?.port || 18765);
+  const secret = getInternalSecret(dataDir);
+  try {
+    const res = await fetch(`http://127.0.0.1:${effectivePort}/api/v1/internal/ls-context`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-agm-internal-secret": secret,
+      },
+      body: JSON.stringify({
+        lsAddress,
+        csrfToken,
+        lsVersion: process.env.ANTIGRAVITY_LS_VERSION || undefined,
+        projectId: process.env.ANTIGRAVITY_PROJECT_ID || undefined,
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { ok: false, port: effectivePort, error: data.error || `HTTP ${res.status}` };
+    }
+    return { ok: true, port: effectivePort, lsConnected: Boolean(data.lsConnected) };
+  } catch (err) {
+    return { ok: false, port: effectivePort, error: err?.message || "Bridge unreachable" };
+  }
+}
+
+async function cmdLinkLs(flags) {
+  const dataDir = getDataDir(flags["data-dir"]);
+  const res = await linkLsToRunningBridge({ port: flags.port, dataDir });
+  if (!res.ok) {
+    throw new Error(`Could not link Antigravity LS on :${res.port || 18765} — ${res.error}`);
+  }
+  console.log(
+    `Linked Antigravity Mobile bridge (:${res.port}) to live Antigravity Language Server (lsConnected=${res.lsConnected}). Mobile prompt dispatch is now active.`
+  );
+}
+
 async function cmdBridgeRun(modeCmd, flags) {
   const port = Number(flags.port || process.env.AGM_PORT || 18765);
   const dataDir = getDataDir(flags["data-dir"]);
@@ -717,6 +766,9 @@ async function main() {
       break;
     case "start":
       await cmdBridgeRun("start", flags);
+      break;
+    case "link-ls":
+      await cmdLinkLs(flags);
       break;
     default:
       throw new Error(`Unknown command "${cmd}". Run \`antigravity-mobile --help\` for usage.`);

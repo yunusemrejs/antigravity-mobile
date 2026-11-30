@@ -58,7 +58,9 @@ function extractAskQuestionPayload(args, projectName) {
 }
 
 async function main() {
-  let output = {};
+  // Antigravity PreToolUse requires an explicit `decision` field ("allow"|"deny"|"ask"|"force_ask");
+  // omitting it ({}) causes Antigravity to deny the tool call.
+  let output = { decision: "allow" };
   let dataDir;
   try {
     dataDir = getDataDir();
@@ -123,6 +125,9 @@ async function main() {
         return; // Fast-path exit (<2ms) for normal read/test/build commands
       }
 
+      // Never auto-allow high-impact commands without an explicit remote approval
+      output = { decision: "ask" };
+
       const { port, secret } = getBridgeConnection(dataDir);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 50_000);
@@ -158,7 +163,7 @@ async function main() {
           }
         }
       } catch {
-        // Fail-soft: fall back to normal desktop prompt
+        // Fail-soft: fall back to normal desktop prompt ("ask")
       } finally {
         clearTimeout(timer);
       }
@@ -173,5 +178,5 @@ async function main() {
 }
 
 main().catch(() => {
-  process.stdout.write("{}\n");
+  process.stdout.write(`${JSON.stringify({ decision: "allow" })}\n`);
 });

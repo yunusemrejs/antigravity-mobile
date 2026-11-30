@@ -607,13 +607,15 @@ export function createAntigravityClient(options = {}) {
     path.join(homeDir, ".gemini", "antigravity");
   const brainDir = path.join(appDataDir, "brain");
   const configDir = options.configDir || path.join(homeDir, ".gemini", "config");
-  const lsAddressRaw =
+  let lsAddressRaw =
     options.lsAddress !== undefined ? options.lsAddress : process.env.ANTIGRAVITY_LS_ADDRESS || "";
-  const csrfToken =
+  let csrfToken =
     options.csrfToken !== undefined ? options.csrfToken : process.env.ANTIGRAVITY_CSRF_TOKEN || "";
-  const lsVersion = options.lsVersion || process.env.ANTIGRAVITY_LS_VERSION || null;
+  let lsVersion = options.lsVersion || process.env.ANTIGRAVITY_LS_VERSION || null;
+  let defaultProjectId =
+    options.projectId !== undefined ? options.projectId : process.env.ANTIGRAVITY_PROJECT_ID || "";
   const defaultWorkspace = options.workspacePath || process.cwd();
-  const rpcTimeoutMs = Number(options.rpcTimeoutMs) || 4000;
+  const rpcTimeoutMs = Number(options.rpcTimeoutMs) || 6000;
 
   let projectsCache = { ts: 0, data: null };
   let lastLsReachable = null;
@@ -623,6 +625,48 @@ export function createAntigravityClient(options = {}) {
   function getLsEndpoint() {
     if (!lsAddressRaw || !csrfToken) return null;
     return parseLoopbackAddress(lsAddressRaw);
+  }
+
+  /**
+   * Updates in-memory Antigravity Language Server credentials cleanly (strictly loopback,
+   * never persisted to disk, never logged). Allows an Antigravity terminal (`antigravity-mobile link-ls`)
+   * to bind live `ConversationService` RPCs onto an already-running MCP Side Pane bridge.
+   */
+  function updateLsContext({ lsAddress, csrfToken: nextCsrf, lsVersion: nextVer, projectId } = {}) {
+    if (typeof lsAddress === "string" && lsAddress.trim()) {
+      const parsed = parseLoopbackAddress(lsAddress.trim());
+      if (!parsed) {
+        return { ok: false, error: "Invalid Antigravity LS address (loopback host:port required)" };
+      }
+      lsAddressRaw = `${parsed.hostname}:${parsed.port}`;
+    }
+    if (typeof nextCsrf === "string" && nextCsrf.trim().length >= 8) {
+      csrfToken = nextCsrf.trim();
+    }
+    if (typeof nextVer === "string" && nextVer.trim()) {
+      lsVersion = nextVer.trim();
+    }
+    if (typeof projectId === "string" && isGenuineProjectId(projectId.trim())) {
+      defaultProjectId = projectId.trim();
+    }
+    lastLsReachable = null;
+    projectsCache = { ts: 0, data: null };
+    return { ok: Boolean(getLsEndpoint()), lsConfigured: Boolean(getLsEndpoint()) };
+  }
+
+  async function probeLsHealth() {
+    if (!getLsEndpoint()) {
+      lastLsReachable = false;
+      return { ok: false, lsConfigured: false, lsConnected: false };
+    }
+    const rpc = await callConversationRpc("ListConversations", { pageSize: 1 });
+    lastLsReachable = Boolean(rpc.ok);
+    return {
+      ok: Boolean(rpc.ok),
+      lsConfigured: true,
+      lsConnected: Boolean(rpc.ok),
+      error: rpc.ok ? null : rpc.error || null,
+    };
   }
 
   function postJsonRpc(rpcPath, payload, headers, timeoutMs = rpcTimeoutMs) {
@@ -1251,6 +1295,10 @@ export function createAntigravityClient(options = {}) {
       ]),
     ];
 
+    if (!effectiveProjectId && !effectiveWorkspace && isGenuineProjectId(defaultProjectId)) {
+      effectiveProjectId = defaultProjectId;
+    }
+
     const resolvedModel = resolveModelWithEffort(model || "gemini-4-neon-high", effort);
     const body = {
       model: resolvedModel,
@@ -1267,8 +1315,15 @@ export function createAntigravityClient(options = {}) {
       body.prompt = [{ text: promptText }];
     }
 
-    const rpc = await callConversationRpc("CreateConversation", body);
+    let rpc = await callConversationRpc("CreateConversation", body);
+    // Graceful model-tier fallback if Antigravity rejects an exotic model alias with 400
+    if (!rpc.ok && rpc.status === 400 && !["pro", "flash", "flash_lite"].includes(body.model)) {
+      const fallbackTier = /xhigh|high|opus|neon/i.test(body.model) ? "pro" : "flash";
+      debugLog(dataDir, "ls", `CreateConversation rejected model=${body.model}; retrying with ${fallbackTier}`);
+      rpc = await callConversationRpc("CreateConversation", { ...body, model: fallbackTier });
+    }
     if (!rpc.ok) {
+      debugLog(dataDir, "ls", `CreateConversation failed (status=${rpc.status}): ${rpc.error}`);
       return { ok: false, status: rpc.status || 503, error: rpc.error };
     }
     const conv = rpc.data?.conversation || rpc.data;
@@ -2422,6 +2477,8 @@ export function createAntigravityClient(options = {}) {
   return {
     getLsConfigured: () => Boolean(getLsEndpoint()),
     getLastLsReachable: () => lastLsReachable,
+    updateLsContext,
+    probeLsHealth,
     callConversationRpc,
     callLanguageServerRpc,
     listModels,
