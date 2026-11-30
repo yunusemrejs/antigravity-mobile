@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Antigravity Mobile</string>
-    <string name="notification_channel_alerts_name">Session &amp; Swarm Alerts</string>
-    <string name="notification_channel_alerts_desc">Alerts when Antigravity sessions finish, fail, or need approval.</string>
+    <string name="notification_channel_action_name">Approvals &amp; Questions</string>
+    <string name="notification_channel_action_desc">High-priority interactive prompts when Antigravity asks a question or requests command approval.</string>
+    <string name="notification_channel_alerts_name">Session Completed &amp; Errors</string>
+    <string name="notification_channel_alerts_desc">Notifications when Antigravity sessions finish, fail, or post swarm updates.</string>
     <string name="notification_channel_monitor_name">Live Bridge Connection</string>
     <string name="notification_channel_monitor_desc">Ongoing indicator while monitoring your Antigravity bridge in the background.</string>
     <string name="legal_non_affiliation_notice">Independent open-source community project. Not affiliated with or endorsed by Google LLC or Android.</string>

@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.yunusemrejs.antigravitymobile.data.AgentInfo
 import io.github.yunusemrejs.antigravitymobile.data.AlertItem
+import io.github.yunusemrejs.antigravitymobile.data.AlertRespondRequest
 import io.github.yunusemrejs.antigravitymobile.data.BridgeApiClient
 import io.github.yunusemrejs.antigravitymobile.data.CreateSessionRequest
 import io.github.yunusemrejs.antigravitymobile.data.FileDiffResponse
@@ -141,9 +142,13 @@ data class AntigravityUiState(
     val currentDeviceId: String? = null,
     val maxPairedDevices: Int = 3,
     val alerts: List<AlertItem> = emptyList(),
+    val respondingAlertIds: Set<String> = emptySet(),
 ) {
     val isPaired: Boolean
         get() = credentials != null
+
+    val pendingActionAlerts: List<AlertItem>
+        get() = alerts.filter { it.isPendingAction }
 
     val availableModels: List<ModelCatalogEntry>
         get() = overview?.models?.takeIf { it.isNotEmpty() } ?: DEFAULT_ANTIGRAVITY_MODELS
@@ -1371,13 +1376,82 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 AntigravityMonitorService.postAlertNotification(
                     context = getApplication(),
-                    title = alert.title,
-                    body = alert.body,
-                    severity = alert.severity,
-                    conversationId = alert.conversationId,
+                    alert = alert,
                 )
             }
+            is SseEvent.AlertResolved -> {
+                val resolved = event.alert
+                _uiState.update { current ->
+                    val replaced = if (current.alerts.any { it.id == resolved.id }) {
+                        current.alerts.map { if (it.id == resolved.id) resolved else it }
+                    } else {
+                        listOf(resolved) + current.alerts
+                    }
+                    current.copy(
+                        alerts = replaced.take(100),
+                        respondingAlertIds = current.respondingAlertIds - resolved.id,
+                    )
+                }
+                AntigravityMonitorService.cancelAlertNotification(getApplication(), resolved.id)
+            }
             is SseEvent.Unknown -> Unit
+        }
+    }
+
+    fun respondToAlert(
+        alert: AlertItem,
+        decision: String? = null,
+        answer: String? = null,
+    ) {
+        val creds = _uiState.value.credentials ?: return
+        val alertId = alert.id.trim()
+        if (alertId.isEmpty() || _uiState.value.respondingAlertIds.contains(alertId)) return
+
+        _uiState.update { it.copy(respondingAlertIds = it.respondingAlertIds + alertId, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val res = api.respondToAlert(
+                    credentials = creds,
+                    alertId = alertId,
+                    request = AlertRespondRequest(
+                        decision = decision,
+                        answer = answer?.trim()?.takeIf { it.isNotEmpty() },
+                        model = _uiState.value.selectedModel,
+                    ),
+                )
+                res.onSuccess { body ->
+                    AntigravityMonitorService.cancelAlertNotification(getApplication(), alertId)
+                    val banner = when {
+                        decision.equals("dismiss", ignoreCase = true) -> "Prompt dismissed"
+                        body.deliveryMode == "hook_direct" && body.decision == "deny" ->
+                            "Command denied remotely"
+                        body.deliveryMode == "hook_direct" ->
+                            "Command approved remotely"
+                        body.deliveryMode == "continuation_conversation" ->
+                            "Answer sent to Antigravity"
+                        body.deliveryMode == "queued_outbox" ->
+                            "Answer queued in local outbox"
+                        else -> body.note ?: "Response sent"
+                    }
+                    _uiState.update { current ->
+                        val nextAlerts = body.alert?.let { updated ->
+                            current.alerts.map { if (it.id == updated.id) updated else it }
+                        } ?: current.alerts
+                        current.copy(
+                            alerts = nextAlerts,
+                            bannerMessage = banner,
+                        )
+                    }
+                    val activeConv = body.conversationId ?: alert.conversationId
+                    if (!activeConv.isNullOrBlank() && _uiState.value.selectedSessionId == activeConv) {
+                        openSession(activeConv, silent = true)
+                    }
+                }.onFailure { err ->
+                    handleApiFailure(err, "Failed to send alert response")
+                }
+            } finally {
+                _uiState.update { it.copy(respondingAlertIds = it.respondingAlertIds - alertId) }
+            }
         }
     }
 

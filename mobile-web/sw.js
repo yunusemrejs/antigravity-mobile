@@ -1,4 +1,4 @@
-const CACHE_NAME = 'agm-pwa-v9';
+const CACHE_NAME = 'agm-pwa-v10';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -87,13 +87,38 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
+  const notif = event.notification;
+  const data = (notif && notif.data) || {};
+  const action = event.action || 'open';
+  notif.close();
+
+  const message = {
+    type: 'agm-notif-action',
+    action,
+    alertId: data.alertId || notif.tag || '',
+    conversationId: data.conversationId || '',
+    swarmId: data.swarmId || '',
+    optionText: data.optionText || '',
+  };
+
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
+        if ('postMessage' in client) {
+          client.postMessage(message);
+        }
         if ('focus' in client) return client.focus();
       }
-      if (self.clients.openWindow) return self.clients.openWindow('./');
+      if (self.clients.openWindow) {
+        return self.clients.openWindow('./').then((win) => {
+          if (win && 'postMessage' in win) {
+            setTimeout(() => {
+              try { win.postMessage(message); } catch { /* ignore */ }
+            }, 800);
+          }
+          return win;
+        });
+      }
       return undefined;
     })
   );

@@ -426,6 +426,19 @@ class BridgeApiClient(
             token = credentials.token,
         )
 
+    suspend fun respondToAlert(
+        credentials: StoredCredentials,
+        alertId: String,
+        request: AlertRespondRequest,
+    ): Result<AlertRespondResponse> =
+        executeJson(
+            method = "POST",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/alerts/${encodeSegment(alertId)}/respond",
+            token = credentials.token,
+            bodyJson = json.encodeToString(request),
+        )
+
     // -----------------------------------------------------------------------
     // Real-Time SSE EventSource (`/api/v1/stream`)
     // -----------------------------------------------------------------------

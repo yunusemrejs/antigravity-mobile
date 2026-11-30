@@ -29,6 +29,8 @@ import {
   getServerConfig,
   appendAlert,
   getAlerts,
+  getAlertById,
+  updateAlertResolution,
   debugLog,
 } from "./store.mjs";
 import {
@@ -264,6 +266,11 @@ export async function startBridgeServer(options = {}) {
 
   // SSE connected clients: Map<clientId, { res, deviceId, deviceName, connectedAt }>
   const sseClients = new Map();
+  // Synchronous pending PreToolUse remote approvals: Map<approvalId, { alertId, resolve, timer, expiresAtMs }>
+  const pendingApprovals = new Map();
+  // Live session transition tracker (running -> idle/question/error) + 20s dedup window vs hook:stop
+  const seenRunningSessions = new Map();
+  const recentNotifyDedup = new Map();
   let sseSeq = 0;
   let pollTimer = null;
   let heartbeatTimer = null;
@@ -500,9 +507,115 @@ export async function startBridgeServer(options = {}) {
           updatedAt: overview.updatedAt,
         });
       }
+
+      // Detect running -> completed / question / error transitions automatically when phones are connected
+      const currentRunning = new Map();
+      for (const s of overview.activeSessions || []) {
+        if (s?.id && s.status === "running") {
+          currentRunning.set(s.id, {
+            title: s.title || `Session ${s.id.slice(0, 8)}`,
+            projectName: s.projectName || null,
+            updatedAt: s.updatedAt || null,
+          });
+        }
+      }
+      for (const [prevId, prevMeta] of seenRunningSessions.entries()) {
+        if (!currentRunning.has(prevId)) {
+          notifySessionTransition(prevId, prevMeta).catch(() => undefined);
+        }
+      }
+      seenRunningSessions.clear();
+      for (const [id, meta] of currentRunning.entries()) {
+        seenRunningSessions.set(id, meta);
+      }
     } catch (err) {
       debugLog(dataDir, "sse", `Poll tick error: ${err.message}`);
     }
+  }
+
+  function looksLikeQuestionText(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return false;
+    const tail = clean.slice(-360).toLowerCase();
+    if (/\?\s*$/.test(clean)) return true;
+    return /(onayl[ıi]yor\s+musun|ister\s+misin|devam\s+edeyim\s+mi|hangisini|hangi\s+se[çc]enek|tercih\s+edersin|would\s+you\s+like|shall\s+i\s+|do\s+you\s+want\s+me\s+to|please\s+confirm|ready\s+to\s+proceed|approve\s+or|let\s+me\s+know\s+which)/i.test(
+      tail
+    );
+  }
+
+  function compactAlertSnippet(raw, maxLen = 220) {
+    const clean = String(raw || "")
+      .replace(/```[\s\S]*?```/g, " [code] ")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/#+\s+/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+  }
+
+  function isRecentlyNotified(conversationId, kindGroup) {
+    if (!conversationId) return false;
+    const now = Date.now();
+    for (const [k, ts] of recentNotifyDedup.entries()) {
+      if (now - ts > 25_000) recentNotifyDedup.delete(k);
+    }
+    const key = `${conversationId}:${kindGroup}`;
+    const prev = recentNotifyDedup.get(key);
+    return Boolean(prev && now - prev < 20_000);
+  }
+
+  function markRecentlyNotified(conversationId, kindGroup) {
+    if (!conversationId) return;
+    recentNotifyDedup.set(`${conversationId}:${kindGroup}`, Date.now());
+  }
+
+  async function notifySessionTransition(sessionId, prevMeta) {
+    if (isRecentlyNotified(sessionId, "turn_end")) return;
+    let detail = null;
+    try {
+      detail = await client.getSessionDetail(sessionId, { maxEvents: 6 });
+    } catch {
+      detail = null;
+    }
+    const sess = detail?.session;
+    const projectName = sess?.projectName || prevMeta?.projectName || null;
+    const sessionTitle = sess?.title || prevMeta?.title || `Session ${sessionId.slice(0, 8)}`;
+    const events = Array.isArray(detail?.events) ? detail.events : [];
+    const lastAssistant = [...events]
+      .reverse()
+      .find((e) => String(e?.role || "").toLowerCase() === "assistant" && String(e?.text || "").trim());
+    const lastErr = [...events]
+      .reverse()
+      .find((e) => String(e?.role || "").toLowerCase() === "error" || String(e?.status || "").toUpperCase() === "ERROR");
+
+    const isError = sess?.status === "error" || (Boolean(lastErr) && !lastAssistant);
+    const snippet = compactAlertSnippet(
+      isError ? lastErr?.text || "Session ended with an error." : lastAssistant?.text || sess?.summary || ""
+    );
+    const isQuestion = !isError && looksLikeQuestionText(lastAssistant?.text || "");
+
+    const titlePrefix = isError ? "Error" : isQuestion ? "Input Needed" : "Session Finished";
+    const title = projectName ? `${titlePrefix} · ${projectName}` : `${titlePrefix} · ${sessionTitle}`;
+    const body = snippet
+      ? `${sessionTitle} — ${snippet}`
+      : isError
+        ? `${sessionTitle} encountered an error.`
+        : `${sessionTitle} completed its turn.`;
+
+    notify({
+      title,
+      body,
+      severity: isError ? "error" : isQuestion ? "warning" : "success",
+      kind: isError ? "error" : isQuestion ? "question" : "completed",
+      actionable: isQuestion,
+      options: isQuestion ? ["Approve & Continue", "Pause here"] : [],
+      projectName,
+      sessionTitle,
+      conversationId: sessionId,
+      source: "bridge:watcher",
+    });
   }
 
   function startSseBackgroundLoops() {
@@ -538,9 +651,21 @@ export async function startBridgeServer(options = {}) {
 
   function notify(alertPayload) {
     const record = appendAlert(dataDir, alertPayload || {});
+    if (record.conversationId && ["completed", "question", "error"].includes(record.kind)) {
+      markRecentlyNotified(record.conversationId, "turn_end");
+    }
     invalidateReadCache();
     broadcastSse("alert", record);
     return record;
+  }
+
+  function resolveAlertRecord(alertId, { status = "resolved", resolution = null } = {}) {
+    const updated = updateAlertResolution(dataDir, alertId, { status, resolution });
+    if (updated) {
+      invalidateReadCache();
+      broadcastSse("alert_resolved", updated);
+    }
+    return updated;
   }
 
   function writeRuntimeInfo() {
@@ -750,7 +875,7 @@ export async function startBridgeServer(options = {}) {
       return sendJson(req, res, result.status || (result.ok ? 200 : 400), result, extraHeaders);
     }
 
-    // 3. Loopback-only internal notification endpoint for local hooks & MCP server
+    // 3. Loopback-only internal notification & synchronous remote approval endpoints for local hooks & MCP server
     if (method === "POST" && pathname === "/api/v1/internal/notify") {
       if (!isLoopbackIp(req.socket?.remoteAddress)) {
         return sendJson(req, res, 403, { ok: false, error: "Internal notify requires loopback origin" });
@@ -764,11 +889,100 @@ export async function startBridgeServer(options = {}) {
         title: body.title || "Antigravity Notification",
         body: body.body || "",
         severity: body.severity || "info",
+        kind: body.kind || undefined,
+        actionable: typeof body.actionable === "boolean" ? body.actionable : undefined,
+        status: body.status || undefined,
+        projectName: body.projectName || body.project_name || null,
+        sessionTitle: body.sessionTitle || body.session_title || null,
+        toolName: body.toolName || body.tool_name || null,
+        commandPreview: body.commandPreview || body.command_preview || null,
+        options: Array.isArray(body.options) ? body.options : [],
+        approvalId: body.approvalId || null,
+        expiresAt: body.expiresAt || null,
         conversationId: body.conversationId || body.conversation_id || null,
         swarmId: body.swarmId || body.swarm_id || null,
         source: body.source || "hook",
       });
       return sendJson(req, res, 200, { ok: true, alert: record, clientsNotified: sseClients.size });
+    }
+
+    if (method === "POST" && pathname === "/api/v1/internal/approval-wait") {
+      if (!isLoopbackIp(req.socket?.remoteAddress)) {
+        return sendJson(req, res, 403, { ok: false, error: "Internal approval requires loopback origin" });
+      }
+      const provided = req.headers["x-agm-internal-secret"];
+      if (!verifyInternalSecret(typeof provided === "string" ? provided : "", dataDir)) {
+        return sendJson(req, res, 401, { ok: false, error: "Invalid internal notify secret" });
+      }
+      const body = await readJsonBody(req);
+      const requireConnected = body.requireConnected !== false;
+      if (requireConnected && sseClients.size === 0) {
+        return sendJson(req, res, 200, {
+          ok: true,
+          skipped: true,
+          decision: "ask",
+          reason: "No connected mobile clients — handle on desktop.",
+        });
+      }
+
+      const timeoutMs = Math.max(2000, Math.min(55_000, Number(body.timeoutMs) || 45_000));
+      const approvalId = `apr_${crypto.randomBytes(6).toString("hex")}`;
+      const expiresAtMs = Date.now() + timeoutMs;
+      const alert = notify({
+        title: body.title || "Approval Required",
+        body: body.body || "Antigravity is waiting for your confirmation.",
+        severity: "warning",
+        kind: "approval",
+        actionable: true,
+        status: "pending",
+        projectName: body.projectName || null,
+        sessionTitle: body.sessionTitle || null,
+        toolName: body.toolName || "run_command",
+        commandPreview: body.commandPreview || null,
+        options: Array.isArray(body.options) && body.options.length ? body.options : ["Approve", "Deny"],
+        approvalId,
+        expiresAt: new Date(expiresAtMs).toISOString(),
+        conversationId: body.conversationId || null,
+        source: body.source || "hook:pre_tool_use",
+      });
+
+      const outcome = await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pendingApprovals.delete(approvalId);
+          resolveAlertRecord(alert.id, {
+            status: "expired",
+            resolution: {
+              decision: "ask",
+              respondedBy: "timeout",
+              respondedAt: new Date().toISOString(),
+              deliveryMode: "desktop_fallback",
+            },
+          });
+          resolve({ ok: true, timedOut: true, decision: "ask", alertId: alert.id });
+        }, timeoutMs);
+        timer.unref?.();
+
+        pendingApprovals.set(approvalId, {
+          alertId: alert.id,
+          expiresAtMs,
+          timer,
+          resolve,
+        });
+
+        req.on("close", () => {
+          if (pendingApprovals.has(approvalId)) {
+            const entry = pendingApprovals.get(approvalId);
+            clearTimeout(entry.timer);
+            pendingApprovals.delete(approvalId);
+            resolve({ ok: false, aborted: true, decision: "ask", alertId: alert.id });
+          }
+        });
+      });
+
+      if (!res.writableEnded) {
+        return sendJson(req, res, 200, outcome);
+      }
+      return;
     }
 
     // 4. All remaining /api/v1/* endpoints require Bearer device auth
@@ -1155,11 +1369,171 @@ export async function startBridgeServer(options = {}) {
       return sendJson(req, res, 404, { ok: false, error: result.error });
     }
 
-    // 14. Alerts
+    // 14. Alerts & Interactive Respond (Approvals / Questions / Quick Reply)
     if (method === "GET" && pathname === "/api/v1/alerts") {
       const limit = Math.max(1, Math.min(200, Number(urlObj.searchParams.get("limit")) || 60));
       const alerts = getAlerts(dataDir, limit);
       return sendJson(req, res, 200, { alerts, total: alerts.length });
+    }
+
+    const alertRespondMatch = /^\/api\/v1\/alerts\/([^/]+)\/respond$/.exec(pathname);
+    if (method === "POST" && alertRespondMatch) {
+      const alertId = assertSafeId(decodeURIComponent(alertRespondMatch[1]), "alertId");
+      const alert = getAlertById(dataDir, alertId);
+      if (!alert) {
+        return sendJson(req, res, 404, { ok: false, error: `Alert not found: ${alertId}` });
+      }
+
+      const body = await readJsonBody(req);
+      const rawDecision = String(body.decision || "").trim().toLowerCase();
+      const rawAnswer = String(body.answer || body.reply || "").trim();
+      const decision = ["allow", "approve", "yes"].includes(rawDecision)
+        ? "allow"
+        : ["deny", "reject", "no"].includes(rawDecision)
+          ? "deny"
+          : rawDecision === "dismiss"
+            ? "dismiss"
+            : rawAnswer
+              ? "answer"
+              : "allow";
+
+      if (decision === "dismiss") {
+        if (alert.approvalId && pendingApprovals.has(alert.approvalId)) {
+          const pending = pendingApprovals.get(alert.approvalId);
+          clearTimeout(pending.timer);
+          pendingApprovals.delete(alert.approvalId);
+          pending.resolve({
+            ok: true,
+            decision: "ask",
+            reason: "Deferred to desktop by user on Antigravity Mobile.",
+            alertId,
+          });
+        }
+        const updated = resolveAlertRecord(alertId, {
+          status: "dismissed",
+          resolution: {
+            decision: "dismiss",
+            respondedBy: device.deviceName,
+            respondedAt: new Date().toISOString(),
+            deliveryMode: "dismissed",
+          },
+        });
+        return sendJson(req, res, 200, { ok: true, alert: updated, deliveryMode: "dismissed", delivered: true });
+      }
+
+      // Path A: Active synchronous PreToolUse approval waiting on bridge -> resolve IMMEDIATELY!
+      if (alert.approvalId && pendingApprovals.has(alert.approvalId)) {
+        const pending = pendingApprovals.get(alert.approvalId);
+        clearTimeout(pending.timer);
+        pendingApprovals.delete(alert.approvalId);
+        const hookDecision = decision === "deny" ? "deny" : "allow";
+        const reason = rawAnswer
+          ? `${hookDecision === "allow" ? "Approved" : "Denied"} via Antigravity Mobile (${device.deviceName}): ${rawAnswer}`
+          : `${hookDecision === "allow" ? "Approved" : "Denied"} remotely via Antigravity Mobile (${device.deviceName}).`;
+
+        const updated = resolveAlertRecord(alertId, {
+          status: "resolved",
+          resolution: {
+            decision: hookDecision,
+            answer: rawAnswer || (hookDecision === "allow" ? "Approved" : "Denied"),
+            respondedBy: device.deviceName,
+            respondedAt: new Date().toISOString(),
+            deliveryMode: "hook_direct",
+          },
+        });
+
+        pending.resolve({
+          ok: true,
+          decision: hookDecision,
+          reason,
+          answer: rawAnswer || null,
+          respondedBy: device.deviceName,
+          alertId,
+        });
+
+        return sendJson(req, res, 200, {
+          ok: true,
+          alert: updated,
+          decision: hookDecision,
+          deliveryMode: "hook_direct",
+          delivered: true,
+          note: reason,
+        });
+      }
+
+      // Path B: Question / post-turn prompt -> dispatch answer cleanly to session conversation
+      const answerText =
+        rawAnswer ||
+        (decision === "deny"
+          ? "No, stop and do not proceed."
+          : "Approved — please proceed.");
+
+      if (!alert.conversationId) {
+        const updated = resolveAlertRecord(alertId, {
+          status: "resolved",
+          resolution: {
+            decision,
+            answer: answerText,
+            respondedBy: device.deviceName,
+            respondedAt: new Date().toISOString(),
+            deliveryMode: "recorded_only",
+          },
+        });
+        return sendJson(req, res, 200, {
+          ok: true,
+          alert: updated,
+          deliveryMode: "recorded_only",
+          delivered: false,
+          note: "Alert had no attached conversationId; response recorded locally.",
+        });
+      }
+
+      const rl = checkPromptRateLimit(device.deviceId);
+      if (!rl.allowed) {
+        return sendJson(
+          req,
+          res,
+          429,
+          { ok: false, error: `Prompt rate limit exceeded. Try again in ${rl.retryAfterSec}s.` },
+          { "Retry-After": String(rl.retryAfterSec) }
+        );
+      }
+
+      const promptRes = await client.sendSessionPrompt(alert.conversationId, {
+        prompt: answerText,
+        model: body.model || undefined,
+      });
+
+      const updated = resolveAlertRecord(alertId, {
+        status: "resolved",
+        resolution: {
+          decision,
+          answer: answerText,
+          respondedBy: device.deviceName,
+          respondedAt: new Date().toISOString(),
+          deliveryMode: promptRes.mode || "queued_outbox",
+          conversationId: promptRes.conversationId || alert.conversationId,
+        },
+      });
+
+      invalidateReadCache();
+      broadcastSse("session_update", {
+        action: "prompt_sent",
+        id: alert.conversationId,
+        activeConversationId: promptRes.activeConversationId || promptRes.conversationId || alert.conversationId,
+        updatedAt: new Date().toISOString(),
+      });
+
+      return sendJson(req, res, promptRes.status || 200, {
+        ok: Boolean(promptRes.ok),
+        alert: updated,
+        decision,
+        answer: answerText,
+        deliveryMode: promptRes.mode || "queued_outbox",
+        delivered: Boolean(promptRes.delivered),
+        conversationId: promptRes.conversationId || alert.conversationId,
+        note: promptRes.note || null,
+      });
     }
 
     return sendJson(req, res, 404, { ok: false, error: `Unknown API endpoint: ${method} ${pathname}` });
@@ -1296,6 +1670,15 @@ export async function startBridgeServer(options = {}) {
 
   async function close() {
     stopSseBackgroundLoops();
+    for (const [approvalId, pending] of pendingApprovals.entries()) {
+      clearTimeout(pending.timer);
+      pendingApprovals.delete(approvalId);
+      try {
+        pending.resolve({ ok: false, aborted: true, decision: "ask" });
+      } catch {
+        // ignore
+      }
+    }
     for (const entry of sseClients.values()) {
       try {
         entry.res.end();

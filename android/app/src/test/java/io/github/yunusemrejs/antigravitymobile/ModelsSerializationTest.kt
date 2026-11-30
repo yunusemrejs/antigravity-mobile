@@ -439,4 +439,57 @@ class ModelsSerializationTest {
         assertEquals("server/antigravity-client.mjs", fDiff.path)
         assertTrue(fDiff.diff.contains("+new"))
     }
+
+    @Test
+    fun `deserializes interactive approval and question AlertItem and alert_resolved SSE event`() {
+        val approvalRaw = """
+            {
+              "id": "alrt_101",
+              "title": "Approve command · antigravity-mobile",
+              "body": "Antigravity wants to run a high-impact shell command.",
+              "severity": "warning",
+              "kind": "approval",
+              "actionable": true,
+              "status": "pending",
+              "conversationId": "conv-99",
+              "projectName": "antigravity-mobile",
+              "toolName": "run_command",
+              "commandPreview": "git push origin main",
+              "approvalId": "appr_101",
+              "expiresAt": "2026-11-30T05:40:00.000Z",
+              "source": "hook:pre_tool_use"
+            }
+        """.trimIndent()
+        val approval = BridgeJson.decodeFromString<AlertItem>(approvalRaw)
+        assertEquals("approval", approval.kind)
+        assertTrue(approval.isPendingAction)
+        assertEquals("git push origin main", approval.commandPreview)
+        assertEquals("appr_101", approval.approvalId)
+
+        val resolvedRaw = """
+            {
+              "id": "alrt_102",
+              "title": "Question · antigravity-mobile",
+              "body": "Which deployment mode should we use?",
+              "severity": "warning",
+              "kind": "question",
+              "actionable": true,
+              "status": "resolved",
+              "options": ["LAN Wi-Fi", "Cloudflare Tunnel"],
+              "resolution": {
+                "decision": "answer",
+                "answer": "LAN Wi-Fi",
+                "respondedBy": "Pixel 9 Pro",
+                "deliveryMode": "continuation_conversation"
+              }
+            }
+        """.trimIndent()
+        val event = SseEvent.decode("alert_resolved", resolvedRaw).getOrThrow()
+        assertTrue(event is SseEvent.AlertResolved)
+        val resolvedAlert = (event as SseEvent.AlertResolved).alert
+        assertFalse(resolvedAlert.isPendingAction)
+        assertEquals(listOf("LAN Wi-Fi", "Cloudflare Tunnel"), resolvedAlert.options)
+        assertEquals("LAN Wi-Fi", resolvedAlert.resolution?.answer)
+        assertEquals("continuation_conversation", resolvedAlert.resolution?.deliveryMode)
+    }
 }

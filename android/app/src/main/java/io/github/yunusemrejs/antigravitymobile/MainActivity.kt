@@ -7,7 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
@@ -23,9 +26,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yunusemrejs.antigravitymobile.service.AntigravityMonitorService
+import io.github.yunusemrejs.antigravitymobile.ui.components.ActionPromptBanner
 import io.github.yunusemrejs.antigravitymobile.ui.components.ChatSidebarSheet
 import io.github.yunusemrejs.antigravitymobile.ui.components.ModelPickerBottomSheet
 import io.github.yunusemrejs.antigravitymobile.ui.components.WorkspaceDiffBottomSheet
@@ -123,7 +129,8 @@ private fun AntigravityChatRootShell(
 
     val hasRunningActivity = (uiState.overview?.counts?.sessionsRunning ?: 0) > 0 ||
         (uiState.overview?.counts?.swarmsActive ?: 0) > 0
-    val hasUnreadAlerts = uiState.alerts.isNotEmpty()
+    val pendingActions = uiState.pendingActionAlerts
+    val hasUnreadAlerts = pendingActions.isNotEmpty() || uiState.alerts.isNotEmpty()
     val hostName = uiState.credentials?.hostName
         ?: uiState.overview?.hostName.orEmpty().ifBlank { "Antigravity-Host" }
 
@@ -196,7 +203,8 @@ private fun AntigravityChatRootShell(
             SnackbarHost(hostState = snackbarHostState)
         }
 
-        when (uiState.activeSurface) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (uiState.activeSurface) {
             AppSurface.CHAT -> {
                 val activeSessionId = uiState.selectedSessionId
                 ChatScreen(
@@ -363,6 +371,7 @@ private fun AntigravityChatRootShell(
                     currentDeviceId = uiState.currentDeviceId,
                     maxPairedDevices = uiState.maxPairedDevices,
                     alerts = uiState.alerts,
+                    respondingAlertIds = uiState.respondingAlertIds,
                     darkTheme = uiState.darkTheme,
                     dynamicColor = uiState.dynamicColor,
                     backgroundMonitorActive = uiState.backgroundMonitorActive,
@@ -373,11 +382,33 @@ private fun AntigravityChatRootShell(
                     onRefreshMcp = { viewModel.refreshMcpServers() },
                     onRevokeDevice = viewModel::revokeDevice,
                     onOpenAlertConversation = viewModel::openSession,
+                    onRespondAlert = viewModel::respondToAlert,
                     onToggleDarkTheme = viewModel::toggleDarkTheme,
                     onToggleDynamicColor = viewModel::toggleDynamicColor,
                     onToggleBackgroundMonitor = viewModel::toggleBackgroundMonitor,
                     onUnpair = viewModel::unpair,
                     snackbarHost = sharedSnackbarHost,
+                )
+            }
+        }
+
+            val topPending = pendingActions.firstOrNull()
+            if (topPending != null) {
+                ActionPromptBanner(
+                    alert = topPending,
+                    pendingCount = pendingActions.size,
+                    isResponding = uiState.respondingAlertIds.contains(topPending.id),
+                    onApprove = { viewModel.respondToAlert(topPending, decision = "allow") },
+                    onDeny = { viewModel.respondToAlert(topPending, decision = "deny") },
+                    onAnswer = { answerText ->
+                        viewModel.respondToAlert(topPending, decision = "answer", answer = answerText)
+                    },
+                    onDismiss = { viewModel.respondToAlert(topPending, decision = "dismiss") },
+                    onOpenSession = { convId -> viewModel.openSession(convId) },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 56.dp, start = 12.dp, end = 12.dp),
                 )
             }
         }

@@ -27,17 +27,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -51,8 +55,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +94,7 @@ fun ControlScreen(
     currentDeviceId: String?,
     maxPairedDevices: Int,
     alerts: List<AlertItem>,
+    respondingAlertIds: Set<String> = emptySet(),
     darkTheme: Boolean,
     dynamicColor: Boolean,
     backgroundMonitorActive: Boolean,
@@ -98,6 +105,7 @@ fun ControlScreen(
     onRefreshMcp: () -> Unit,
     onRevokeDevice: (String) -> Unit,
     onOpenAlertConversation: (String) -> Unit,
+    onRespondAlert: (AlertItem, String?, String?) -> Unit = { _, _, _ -> },
     onToggleDarkTheme: () -> Unit,
     onToggleDynamicColor: () -> Unit,
     onToggleBackgroundMonitor: () -> Unit,
@@ -430,8 +438,12 @@ fun ControlScreen(
                             }
                             AlertSettingsRow(
                                 alert = alert,
+                                isResponding = respondingAlertIds.contains(alert.id),
                                 onClick = {
                                     alert.conversationId?.takeIf { it.isNotBlank() }?.let(onOpenAlertConversation)
+                                },
+                                onRespond = { decision, answer ->
+                                    onRespondAlert(alert, decision, answer)
                                 },
                             )
                         }
@@ -742,17 +754,36 @@ private fun McpServerSettingsRow(server: McpServer) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AlertSettingsRow(
     alert: AlertItem,
+    isResponding: Boolean,
     onClick: () -> Unit,
+    onRespond: (decision: String?, answer: String?) -> Unit,
 ) {
     val statusColors = LocalAntigravityStatusColors.current
-    val accent = when (alert.severity.lowercase()) {
-        "error", "critical" -> statusColors.error
-        "warning", "warn" -> statusColors.waiting
-        "success" -> statusColors.running
+    val kind = alert.kind.lowercase()
+    val status = alert.status.lowercase()
+    val accent = when {
+        alert.isPendingAction -> statusColors.waiting
+        kind == "error" || alert.severity.equals("error", ignoreCase = true) || alert.severity.equals("critical", ignoreCase = true) -> statusColors.error
+        kind == "completed" || alert.severity.equals("success", ignoreCase = true) -> statusColors.running
+        status == "resolved" -> statusColors.running
         else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    val (statusLabel, statusBg, statusFg) = when {
+        alert.isPendingAction && kind == "approval" -> Triple("Approval", statusColors.waitingContainer, statusColors.waiting)
+        alert.isPendingAction && kind == "question" -> Triple("Question", statusColors.waitingContainer, statusColors.waiting)
+        status == "resolved" && alert.resolution?.decision == "deny" -> Triple("Denied", statusColors.errorContainer, statusColors.error)
+        status == "resolved" && alert.resolution?.decision == "allow" -> Triple("Approved", statusColors.runningContainer, statusColors.running)
+        status == "resolved" -> Triple("Answered", statusColors.runningContainer, statusColors.running)
+        status == "expired" -> Triple("Expired", statusColors.neutralContainer, statusColors.neutral)
+        status == "dismissed" -> Triple("Dismissed", statusColors.neutralContainer, statusColors.neutral)
+        kind == "completed" -> Triple("Finished", statusColors.runningContainer, statusColors.running)
+        kind == "error" -> Triple("Error", statusColors.errorContainer, statusColors.error)
+        else -> Triple("", Color.Transparent, Color.Transparent)
     }
 
     Row(
@@ -772,6 +803,7 @@ private fun AlertSettingsRow(
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -783,11 +815,29 @@ private fun AlertSettingsRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                if (statusLabel.isNotEmpty()) {
+                    MetaBadge(
+                        icon = null,
+                        text = statusLabel,
+                        container = statusBg,
+                        contentColor = statusFg,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 Text(
                     text = formatRelativeTime(alert.createdAt),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!alert.projectName.isNullOrBlank()) {
+                Text(
+                    text = alert.projectName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (alert.body.isNotBlank()) {
@@ -796,7 +846,89 @@ private fun AlertSettingsRow(
                     text = alert.body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!alert.commandPreview.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = statusColors.codeBackground,
+                    border = BorderStroke(1.dp, statusColors.borderSubtle),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "$ ${alert.commandPreview.trim()}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            if (alert.isPendingAction) {
+                Spacer(modifier = Modifier.height(8.dp))
+                if (kind == "approval") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onRespond("allow", null) },
+                            enabled = !isResponding,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = statusColors.running,
+                                contentColor = Color.White,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Approve", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = { onRespond("deny", null) },
+                            enabled = !isResponding,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, statusColors.error.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = statusColors.error),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Deny", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                } else if (alert.options.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        alert.options.take(4).forEach { opt ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = statusColors.composerPill,
+                                border = BorderStroke(1.dp, statusColors.borderSubtle),
+                                onClick = { if (!isResponding) onRespond("answer", opt) },
+                                enabled = !isResponding,
+                            ) {
+                                Text(
+                                    text = opt,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!alert.resolution?.answer.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Reply: ${alert.resolution?.answer}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColors.running,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

@@ -135,7 +135,10 @@ export function redactSecrets(input) {
   let s = String(input ?? "")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer [REDACTED]")
     .replace(/\bagm_[A-Za-z0-9_-]{8,}/g, "agm_[REDACTED]")
-    .replace(/\bsk_[A-Za-z0-9_-]{8,}/g, "sk_[REDACTED]")
+    .replace(/\bsk[-_][A-Za-z0-9_-]{8,}/g, "sk_[REDACTED]")
+    .replace(/\b(?:gh[pousr]|github_pat|npm)_[A-Za-z0-9_-]{12,}/g, "[TOKEN_REDACTED]")
+    .replace(/\b(?:AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})\b/g, "[KEY_REDACTED]")
+    .replace(/(\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)\s*=\s*)([^\s'"`;]+)/g, "$1[REDACTED]")
     .replace(/([?&](?:token|code|secret|csrf)=)[^&\s#]+/gi, "$1[REDACTED]")
     .replace(/(#pair=)[^&\s]+/gi, "$1[REDACTED]")
     .replace(/(x-(?:antigravity|codeium)-csrf-token|x-agm-internal-secret)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]");
@@ -217,13 +220,57 @@ export function saveServerConfig(dataDir, patch) {
 
 export function appendAlert(dataDir, alert) {
   const dir = getDataDir(dataDir);
+  const validKinds = ["completed", "question", "approval", "error", "info"];
+  const kind = validKinds.includes(alert.kind)
+    ? alert.kind
+    : alert.severity === "error"
+      ? "error"
+      : alert.severity === "success"
+        ? "completed"
+        : "info";
+  const actionable =
+    typeof alert.actionable === "boolean"
+      ? alert.actionable
+      : kind === "approval" || kind === "question";
+  const validStatuses = ["pending", "resolved", "dismissed", "expired", "info"];
+  const status = validStatuses.includes(alert.status)
+    ? alert.status
+    : actionable
+      ? "pending"
+      : "info";
+  const options = Array.isArray(alert.options)
+    ? alert.options
+        .map((o) => String(o || "").trim().slice(0, 120))
+        .filter(Boolean)
+        .slice(0, 8)
+    : [];
+
   const record = {
     id: alert.id || `al_${crypto.randomBytes(6).toString("hex")}`,
-    title: String(alert.title || "Antigravity Alert").slice(0, 140),
-    body: String(alert.body || "").slice(0, 600),
+    title: redactSecrets(String(alert.title || "Antigravity Alert")).slice(0, 140),
+    body: redactSecrets(String(alert.body || "")).slice(0, 800),
     severity: ["info", "success", "warning", "error"].includes(alert.severity)
       ? alert.severity
-      : "info",
+      : kind === "error"
+        ? "error"
+        : kind === "approval" || kind === "question"
+          ? "warning"
+          : kind === "completed"
+            ? "success"
+            : "info",
+    kind,
+    actionable,
+    status,
+    projectName: alert.projectName ? String(alert.projectName).slice(0, 80) : null,
+    sessionTitle: alert.sessionTitle ? String(alert.sessionTitle).slice(0, 120) : null,
+    toolName: alert.toolName ? String(alert.toolName).slice(0, 64) : null,
+    commandPreview: alert.commandPreview
+      ? redactSecrets(String(alert.commandPreview)).slice(0, 260)
+      : null,
+    options,
+    approvalId: alert.approvalId ? String(alert.approvalId).slice(0, 64) : null,
+    expiresAt: alert.expiresAt || null,
+    resolution: alert.resolution && typeof alert.resolution === "object" ? alert.resolution : null,
     conversationId: alert.conversationId || alert.conversation_id || null,
     swarmId: alert.swarmId || alert.swarm_id || null,
     source: String(alert.source || "bridge").slice(0, 48),
@@ -236,6 +283,41 @@ export function appendAlert(dataDir, alert) {
 export function getAlerts(dataDir, limit = 80) {
   const dir = getDataDir(dataDir);
   return readNdjson(path.join(dir, "alerts.ndjson"), limit).reverse();
+}
+
+export function getAlertById(dataDir, alertId) {
+  if (!alertId) return null;
+  const dir = getDataDir(dataDir);
+  const all = readNdjson(path.join(dir, "alerts.ndjson"), 300);
+  for (let i = all.length - 1; i >= 0; i -= 1) {
+    if (all[i]?.id === alertId) return all[i];
+  }
+  return null;
+}
+
+export function updateAlertResolution(dataDir, alertId, { status = "resolved", resolution = null } = {}) {
+  const dir = getDataDir(dataDir);
+  const filePath = path.join(dir, "alerts.ndjson");
+  const all = readNdjson(filePath, 300);
+  let updated = null;
+  const next = all.map((item) => {
+    if (item && item.id === alertId) {
+      updated = {
+        ...item,
+        status,
+        actionable: status === "pending",
+        resolution: resolution || item.resolution || null,
+      };
+      return updated;
+    }
+    return item;
+  });
+  if (!updated) return null;
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  const content = next.map((row) => JSON.stringify(row)).join("\n") + (next.length ? "\n" : "");
+  fs.writeFileSync(tmpPath, content, { mode: 0o600 });
+  fs.renameSync(tmpPath, filePath);
+  return updated;
 }
 
 export function appendPromptOutbox(dataDir, entry) {

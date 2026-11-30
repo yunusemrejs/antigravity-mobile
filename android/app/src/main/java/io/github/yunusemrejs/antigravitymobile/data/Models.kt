@@ -639,21 +639,66 @@ data class RevokeDeviceResponse(
 
 @Immutable
 @Serializable
+data class AlertResolution(
+    val decision: String? = null,
+    val answer: String? = null,
+    val respondedBy: String? = null,
+    val respondedAt: String? = null,
+    val deliveryMode: String? = null,
+    val conversationId: String? = null,
+)
+
+@Immutable
+@Serializable
 data class AlertItem(
     val id: String = "",
     val title: String = "Antigravity Alert",
     val body: String = "",
     val severity: String = "info",
+    val kind: String = "info",
+    val actionable: Boolean = false,
+    val status: String = "info",
     val conversationId: String? = null,
     val swarmId: String? = null,
+    val projectName: String? = null,
+    val sessionTitle: String? = null,
+    val toolName: String? = null,
+    val commandPreview: String? = null,
+    val options: List<String> = emptyList(),
+    val approvalId: String? = null,
+    val expiresAt: String? = null,
+    val resolution: AlertResolution? = null,
     val source: String = "bridge",
     val createdAt: String? = null,
-)
+) {
+    val isPendingAction: Boolean
+        get() = actionable && status.equals("pending", ignoreCase = true)
+}
 
 @Serializable
 data class AlertsResponse(
     val alerts: List<AlertItem> = emptyList(),
     val total: Int = 0,
+)
+
+@Serializable
+data class AlertRespondRequest(
+    val decision: String? = null,
+    val answer: String? = null,
+    val model: String? = null,
+)
+
+@Serializable
+data class AlertRespondResponse(
+    val ok: Boolean = false,
+    val alert: AlertItem? = null,
+    val decision: String? = null,
+    val answer: String? = null,
+    val deliveryMode: String? = null,
+    val delivered: Boolean = false,
+    val conversationId: String? = null,
+    val note: String? = null,
+    val error: String? = null,
 )
 
 // ---------------------------------------------------------------------------
@@ -685,6 +730,7 @@ sealed interface SseEvent {
     data class SessionUpdated(val payload: SessionUpdatePayload) : SseEvent
     data class SwarmUpdated(val payload: SwarmUpdatePayload) : SseEvent
     data class AlertReceived(val alert: AlertItem) : SseEvent
+    data class AlertResolved(val alert: AlertItem) : SseEvent
     data class Unknown(val eventName: String, val rawData: String) : SseEvent
 
     companion object {
@@ -695,6 +741,7 @@ sealed interface SseEvent {
                     "session_update" -> SessionUpdated(json.decodeFromString<SessionUpdatePayload>(data))
                     "swarm_update" -> SwarmUpdated(json.decodeFromString<SwarmUpdatePayload>(data))
                     "alert" -> AlertReceived(json.decodeFromString<AlertItem>(data))
+                    "alert_resolved" -> AlertResolved(json.decodeFromString<AlertItem>(data))
                     else -> Unknown(eventType.orEmpty().ifBlank { "message" }, data)
                 }
             }

@@ -1386,17 +1386,41 @@ function normalizeDevice(raw) {
   };
 }
 
+const respondingAlertIds = new Set();
+let actionCountdownTimer = null;
+
+function isAlertPendingAction(alert) {
+  return Boolean(alert && alert.actionable && String(alert.status || '').toLowerCase() === 'pending');
+}
+
 function normalizeAlert(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const tsRaw = raw.createdAt || raw.timestamp || raw.time || Date.now();
   const ts = typeof tsRaw === 'number' ? tsRaw : Date.parse(String(tsRaw)) || Date.now();
+  const kind = String(raw.kind || 'info').toLowerCase();
+  const actionable = Boolean(raw.actionable || kind === 'approval' || kind === 'question');
+  const status = String(raw.status || (actionable ? 'pending' : 'info')).toLowerCase();
   return {
     id: raw.id || `${ts}-${Math.random().toString(36).slice(2, 7)}`,
     title: raw.title || 'Antigravity Alert',
     body: raw.body || raw.message || '',
     severity: String(raw.severity || raw.level || 'info').toLowerCase(),
+    kind,
+    actionable,
+    status,
     conversationId: raw.conversationId || raw.conversation_id || raw.sessionId || '',
     swarmId: raw.swarmId || raw.swarm_id || '',
+    projectName: raw.projectName || '',
+    sessionTitle: raw.sessionTitle || '',
+    toolName: raw.toolName || '',
+    commandPreview: raw.commandPreview || '',
+    options: Array.isArray(raw.options)
+      ? raw.options.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8)
+      : [],
+    approvalId: raw.approvalId || '',
+    expiresAt: raw.expiresAt || '',
+    resolution: raw.resolution && typeof raw.resolution === 'object' ? raw.resolution : null,
+    source: raw.source || 'bridge',
     timestamp: ts,
   };
 }
@@ -1598,16 +1622,35 @@ function connectSse() {
       if (alert) {
         mergeAlerts([alert]);
         persistCache();
+        renderActionPromptBanner();
         renderAlerts();
         renderSidebarCounts();
-        showToast(`${alert.title}${alert.body ? `: ${alert.body}` : ''}`, alert.severity === 'error' ? 'error' : 'info', 3400);
+        playNotificationChime(alert.kind);
+        if (!isAlertPendingAction(alert)) {
+          showToast(
+            `${alert.title}${alert.body ? `: ${alert.body}` : ''}`,
+            alert.severity === 'error' || alert.kind === 'error' ? 'error' : alert.kind === 'completed' ? 'success' : 'info',
+            3600
+          );
+        }
         maybeShowWebNotification(alert);
+      }
+    } else if (kind === 'alert_resolved') {
+      const resolved = normalizeAlert(payload);
+      if (resolved) {
+        respondingAlertIds.delete(resolved.id);
+        mergeAlerts([resolved]);
+        persistCache();
+        closeWebNotification(resolved.id);
+        renderActionPromptBanner();
+        renderAlerts();
+        renderSidebarCounts();
       }
     }
   };
 
   eventSource.onmessage = (ev) => handleEventPayload('message', ev.data);
-  for (const name of ['overview', 'session_update', 'swarm_update', 'alert', 'connected', 'heartbeat']) {
+  for (const name of ['overview', 'session_update', 'swarm_update', 'alert', 'alert_resolved', 'connected', 'heartbeat']) {
     eventSource.addEventListener(name, (ev) => handleEventPayload(name, ev.data));
   }
 }
@@ -1705,7 +1748,7 @@ function updateNotificationBanner() {
     return;
   }
   if (Notification.permission === 'granted') {
-    statusEl.textContent = 'Enabled for turn completions.';
+    statusEl.textContent = 'Enabled for completions, questions & approvals.';
     btn.textContent = 'Enabled';
     btn.disabled = true;
   } else if (Notification.permission === 'denied') {
@@ -1713,7 +1756,7 @@ function updateNotificationBanner() {
     btn.textContent = 'Blocked';
     btn.disabled = true;
   } else {
-    statusEl.textContent = 'Notify when runs finish.';
+    statusEl.textContent = 'Notify on completions, questions & approvals.';
     btn.textContent = 'Enable';
     btn.disabled = false;
   }
@@ -1730,22 +1773,93 @@ async function requestNotificationOptIn() {
   }
 }
 
+function playNotificationChime(kind = 'info') {
+  if (document.hidden) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = kind === 'approval' || kind === 'question'
+      ? [659.25, 880]
+      : kind === 'error'
+        ? [440, 349.23]
+        : [587.33];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.11);
+      gain.gain.setValueAtTime(0.001, now + i * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.055, now + i * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.11);
+      osc.stop(now + i * 0.11 + 0.18);
+    });
+    setTimeout(() => { try { ctx.close(); } catch { /* ignore */ } }, 600);
+  } catch {
+    // Autoplay restriction or unsupported — silent fallback
+  }
+}
+
+function closeWebNotification(alertId) {
+  if (!alertId || !navigator.serviceWorker?.ready) return;
+  navigator.serviceWorker.ready
+    .then((reg) => (reg.getNotifications ? reg.getNotifications({ tag: alertId }) : []))
+    .then((notifs) => {
+      for (const n of notifs) {
+        try { n.close(); } catch { /* ignore */ }
+      }
+    })
+    .catch(() => undefined);
+}
+
 function maybeShowWebNotification(alert) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  if (!document.hidden) return;
-  const opts = {
-    body: alert.body || 'Tap to open Antigravity Mobile',
+  const pendingAction = isAlertPendingAction(alert);
+  if (!document.hidden && !pendingAction) return;
+
+  const bodyLines = [];
+  if (alert.body) bodyLines.push(alert.body);
+  if (alert.commandPreview) bodyLines.push(`$ ${alert.commandPreview}`);
+  if (alert.options?.length) bodyLines.push(`Options: ${alert.options.slice(0, 4).join(' · ')}`);
+
+  const baseOpts = {
+    body: bodyLines.join('\n') || 'Tap to open Antigravity Mobile',
     icon: './icons/icon-192.svg',
+    badge: './icons/icon-192.svg',
     tag: alert.id,
+    renotify: true,
+    requireInteraction: pendingAction,
+    vibrate: pendingAction ? [180, 90, 220] : [140],
+    data: {
+      alertId: alert.id,
+      conversationId: alert.conversationId || '',
+      swarmId: alert.swarmId || '',
+    },
   };
+
   if (navigator.serviceWorker?.ready) {
+    const swOpts = { ...baseOpts };
+    if (pendingAction && alert.kind === 'approval') {
+      swOpts.actions = [
+        { action: 'approve', title: 'Approve' },
+        { action: 'deny', title: 'Deny' },
+      ];
+    } else if (pendingAction && alert.kind === 'question') {
+      swOpts.actions = [{ action: 'open', title: 'Answer' }];
+    } else if (alert.conversationId) {
+      swOpts.actions = [{ action: 'open', title: 'Open Chat' }];
+    }
     navigator.serviceWorker.ready
-      .then((reg) => reg.showNotification(alert.title, opts))
+      .then((reg) => reg.showNotification(alert.title, swOpts))
       .catch(() => {
-        try { new Notification(alert.title, opts); } catch { /* ignore */ }
+        try { new Notification(alert.title, baseOpts); } catch { /* ignore */ }
       });
   } else {
-    try { new Notification(alert.title, opts); } catch { /* ignore */ }
+    try { new Notification(alert.title, baseOpts); } catch { /* ignore */ }
   }
 }
 
@@ -1959,6 +2073,7 @@ function renderAll() {
   renderMcp();
   renderPlugins();
   renderDevices();
+  renderActionPromptBanner();
   renderAlerts();
   renderDiagnostics();
   updateNotificationBanner();
@@ -2444,6 +2559,172 @@ function renderDevices() {
   setInnerHtmlIfChanged('devices-list', container, html);
 }
 
+async function respondToAlert(alertId, { decision = undefined, answer = undefined } = {}) {
+  if (!alertId || respondingAlertIds.has(alertId)) return;
+  const existing = state.alerts.find((a) => a.id === alertId);
+  respondingAlertIds.add(alertId);
+  renderActionPromptBanner();
+  renderAlerts();
+
+  try {
+    const payload = {};
+    if (decision) payload.decision = decision;
+    if (answer && String(answer).trim()) payload.answer = String(answer).trim();
+    if (state.selectedModel) payload.model = state.selectedModel;
+
+    const res = await apiFetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    if (res?.alert) {
+      const updated = normalizeAlert(res.alert);
+      if (updated) mergeAlerts([updated]);
+    }
+    closeWebNotification(alertId);
+    persistCache();
+
+    let toastMsg = 'Response sent';
+    let toastKind = 'success';
+    if (decision === 'dismiss') {
+      toastMsg = 'Prompt dismissed';
+      toastKind = 'info';
+    } else if (res?.deliveryMode === 'hook_direct' && res?.decision === 'deny') {
+      toastMsg = 'Command denied remotely';
+      toastKind = 'info';
+    } else if (res?.deliveryMode === 'hook_direct') {
+      toastMsg = 'Command approved remotely';
+    } else if (res?.deliveryMode === 'continuation_conversation') {
+      toastMsg = 'Answer sent to Antigravity';
+    } else if (res?.deliveryMode === 'queued_outbox') {
+      toastMsg = 'Answer queued in local outbox';
+      toastKind = 'info';
+    } else if (res?.note) {
+      toastMsg = res.note;
+    }
+    showToast(toastMsg, toastKind, 2800);
+
+    const activeConv = res?.conversationId || existing?.conversationId;
+    if (activeConv && state.activeView === 'chat' && state.openSessionId === activeConv) {
+      loadSessionDetail(activeConv, { silent: true, skipEtag: true }).catch(() => undefined);
+    }
+  } catch (err) {
+    showToast(err.message || 'Failed to respond to alert', 'error', 3200);
+  } finally {
+    respondingAlertIds.delete(alertId);
+    renderActionPromptBanner();
+    renderAlerts();
+    renderSidebarCounts();
+  }
+}
+
+function updateActionCountdownLabel(expiresAt) {
+  const el = $('action-prompt-countdown');
+  if (!el || !expiresAt) return;
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) {
+    el.textContent = '';
+    return;
+  }
+  const sec = Math.max(0, Math.ceil((expMs - Date.now()) / 1000));
+  el.textContent = sec > 0 ? `${sec}s` : 'Timed out';
+  el.classList.toggle('apb-urgent', sec <= 10);
+}
+
+function renderActionPromptBanner() {
+  const host = $('action-prompt-banner');
+  if (!host) return;
+  if (actionCountdownTimer) {
+    clearInterval(actionCountdownTimer);
+    actionCountdownTimer = null;
+  }
+
+  const pending = state.alerts.filter(isAlertPendingAction);
+  if (pending.length === 0) {
+    host.hidden = true;
+    setInnerHtmlIfChanged('action-prompt-banner', host, '');
+    return;
+  }
+
+  const top = pending[0];
+  const isApproval = top.kind === 'approval';
+  const busy = respondingAlertIds.has(top.id);
+  const badgeText = isApproval ? 'Approval Required' : 'Model Question';
+  const queueHtml = pending.length > 1 ? `<span class="apb-queue-count">+${pending.length - 1}</span>` : '';
+  const openBtnHtml = top.conversationId
+    ? `<button type="button" class="apb-icon-btn" data-apb-open="${esc(top.conversationId)}" title="Open chat" aria-label="Open chat">
+         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+       </button>`
+    : '';
+
+  const controlsHtml = isApproval
+    ? `<div class="apb-actions">
+         <button type="button" class="apb-btn apb-btn-approve" data-apb-approve="${esc(top.id)}" ${busy ? 'disabled' : ''}>
+           ${busy ? 'Sending…' : '✓ Approve'}
+         </button>
+         <button type="button" class="apb-btn apb-btn-deny" data-apb-deny="${esc(top.id)}" ${busy ? 'disabled' : ''}>
+           ✕ Deny
+         </button>
+       </div>`
+    : `${top.options?.length
+        ? `<div class="apb-options">
+             ${top.options.slice(0, 6).map((opt) => `<button type="button" class="apb-chip" data-apb-option="${esc(opt)}" data-apb-alert="${esc(top.id)}" ${busy ? 'disabled' : ''}>${esc(opt)}</button>`).join('')}
+           </div>`
+        : ''}
+       <form class="apb-reply-form" data-apb-reply-form="${esc(top.id)}">
+         <input type="text" class="apb-reply-input" name="answer" placeholder="Type your answer…" autocomplete="off" ${busy ? 'disabled' : ''}>
+         <button type="submit" class="apb-reply-send" aria-label="Send answer" ${busy ? 'disabled' : ''}>
+           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+         </button>
+       </form>`;
+
+  const html = `
+    <div class="apb-card${isApproval ? '' : ' apb-question'}">
+      <div class="apb-head">
+        <span class="apb-badge">
+          <span class="status-dot ${isApproval ? 'dot-amber' : 'dot-live'} dot-pulse" aria-hidden="true"></span>
+          ${esc(badgeText)}
+        </span>
+        ${queueHtml}
+        <span class="apb-head-spacer"></span>
+        ${top.expiresAt ? `<span id="action-prompt-countdown" class="apb-countdown mono"></span>` : ''}
+        ${openBtnHtml}
+        <button type="button" class="apb-icon-btn" data-apb-dismiss="${esc(top.id)}" title="Dismiss" aria-label="Dismiss" ${busy ? 'disabled' : ''}>&times;</button>
+      </div>
+      ${top.projectName ? `<div class="apb-project">${esc(top.projectName)}</div>` : ''}
+      <div class="apb-title">${esc(top.title)}</div>
+      ${top.body && top.body !== top.title ? `<div class="apb-body">${esc(top.body)}</div>` : ''}
+      ${top.commandPreview ? `<pre class="apb-code mono">$ ${esc(top.commandPreview)}</pre>` : ''}
+      ${controlsHtml}
+    </div>`;
+
+  host.hidden = false;
+  setInnerHtmlIfChanged('action-prompt-banner', host, html);
+
+  if (top.expiresAt) {
+    updateActionCountdownLabel(top.expiresAt);
+    actionCountdownTimer = setInterval(() => updateActionCountdownLabel(top.expiresAt), 1000);
+  }
+}
+
+function getAlertStatusPill(a) {
+  if (isAlertPendingAction(a)) {
+    return a.kind === 'approval'
+      ? { label: 'Approval', cls: 'alert-pill-amber' }
+      : { label: 'Question', cls: 'alert-pill-amber' };
+  }
+  if (a.status === 'resolved') {
+    if (a.resolution?.decision === 'deny') return { label: 'Denied', cls: 'alert-pill-rose' };
+    if (a.resolution?.decision === 'allow') return { label: 'Approved', cls: 'alert-pill-emerald' };
+    return { label: 'Answered', cls: 'alert-pill-emerald' };
+  }
+  if (a.status === 'expired') return { label: 'Expired', cls: 'alert-pill-muted' };
+  if (a.status === 'dismissed') return { label: 'Dismissed', cls: 'alert-pill-muted' };
+  if (a.kind === 'completed') return { label: 'Finished', cls: 'alert-pill-emerald' };
+  if (a.kind === 'error') return { label: 'Error', cls: 'alert-pill-rose' };
+  return null;
+}
+
 function renderAlerts() {
   const container = $('alerts-list');
   if (!container) return;
@@ -2454,7 +2735,7 @@ function renderAlerts() {
       container,
       `<div class="empty-state">
         <div class="empty-title">No alerts yet</div>
-        <div class="empty-sub">Turn completions and bridge pings stream here live.</div>
+        <div class="empty-sub">Session completions, model questions, and approval requests stream here live.</div>
       </div>`
     );
     return;
@@ -2462,30 +2743,55 @@ function renderAlerts() {
 
   const html = state.alerts
     .map((a) => {
-      const dotCls =
-        a.severity === 'error'
+      const pending = isAlertPendingAction(a);
+      const busy = respondingAlertIds.has(a.id);
+      const dotCls = pending
+        ? 'dot-amber'
+        : a.kind === 'error' || a.severity === 'error'
           ? 'dot-rose'
-          : a.severity === 'warning' || a.severity === 'warn'
-            ? 'dot-amber'
-            : a.severity === 'success'
-              ? 'dot-live'
+          : a.kind === 'completed' || a.status === 'resolved' || a.severity === 'success'
+            ? 'dot-live'
+            : a.severity === 'warning' || a.severity === 'warn'
+              ? 'dot-amber'
               : 'dot-muted';
+      const pill = getAlertStatusPill(a);
       const targetAttr = a.swarmId
         ? `data-open-swarm="${esc(a.swarmId)}"`
         : a.conversationId
           ? `data-open-session="${esc(a.conversationId)}"`
           : '';
+      const inlineActionsHtml = pending
+        ? a.kind === 'approval'
+          ? `<div class="alert-inline-actions">
+               <button type="button" class="alert-mini-btn alert-mini-approve" data-alert-approve="${esc(a.id)}" ${busy ? 'disabled' : ''}>✓ Approve</button>
+               <button type="button" class="alert-mini-btn alert-mini-deny" data-alert-deny="${esc(a.id)}" ${busy ? 'disabled' : ''}>✕ Deny</button>
+             </div>`
+          : a.options?.length
+            ? `<div class="alert-inline-actions">
+                 ${a.options.slice(0, 4).map((opt) => `<button type="button" class="alert-mini-btn" data-alert-option="${esc(opt)}" data-alert-id="${esc(a.id)}" ${busy ? 'disabled' : ''}>${esc(opt)}</button>`).join('')}
+               </div>`
+            : ''
+        : a.resolution?.answer
+          ? `<div class="alert-reply-note">Reply: ${esc(a.resolution.answer)}</div>`
+          : '';
+
       return `
-        <button type="button" class="clean-row${targetAttr ? ' clean-row-tap' : ''}" ${targetAttr}>
-          <div class="clean-row-line1">
+        <div class="alert-card${targetAttr ? ' clean-row-tap' : ''}" ${targetAttr}>
+          <div class="alert-card-head">
             <div class="clean-row-title-wrap">
               <span class="status-dot ${dotCls}" aria-hidden="true"></span>
               <span class="clean-row-title">${esc(a.title)}</span>
             </div>
-            <span class="clean-row-time mono">${esc(formatRelativeTime(a.timestamp))}</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              ${pill ? `<span class="alert-status-pill ${pill.cls}">${esc(pill.label)}</span>` : ''}
+              <span class="clean-row-time mono">${esc(formatRelativeTime(a.timestamp))}</span>
+            </div>
           </div>
+          ${a.projectName ? `<div class="apb-project">${esc(a.projectName)}</div>` : ''}
           ${a.body ? `<div class="clean-row-sub">${esc(a.body)}</div>` : ''}
-        </button>`;
+          ${a.commandPreview ? `<pre class="apb-code mono">$ ${esc(a.commandPreview)}</pre>` : ''}
+          ${inlineActionsHtml}
+        </div>`;
     })
     .join('');
 
@@ -4706,8 +5012,65 @@ function bindEvents() {
     else openChatSession(parentRow.dataset.jumpParent);
   });
 
-  // Alerts view click
+  // Floating Action Prompt Banner interactions
+  $('action-prompt-banner')?.addEventListener('click', (e) => {
+    const approveBtn = e.target.closest('[data-apb-approve]');
+    if (approveBtn) {
+      respondToAlert(approveBtn.dataset.apbApprove, { decision: 'allow' });
+      return;
+    }
+    const denyBtn = e.target.closest('[data-apb-deny]');
+    if (denyBtn) {
+      respondToAlert(denyBtn.dataset.apbDeny, { decision: 'deny' });
+      return;
+    }
+    const optBtn = e.target.closest('[data-apb-option]');
+    if (optBtn) {
+      respondToAlert(optBtn.dataset.apbAlert, { decision: 'answer', answer: optBtn.dataset.apbOption });
+      return;
+    }
+    const dismissBtn = e.target.closest('[data-apb-dismiss]');
+    if (dismissBtn) {
+      respondToAlert(dismissBtn.dataset.apbDismiss, { decision: 'dismiss' });
+      return;
+    }
+    const openBtn = e.target.closest('[data-apb-open]');
+    if (openBtn) {
+      openChatSession(openBtn.dataset.apbOpen);
+    }
+  });
+
+  $('action-prompt-banner')?.addEventListener('submit', (e) => {
+    const form = e.target.closest('[data-apb-reply-form]');
+    if (!form) return;
+    e.preventDefault();
+    const input = form.querySelector('input[name="answer"]');
+    const text = input?.value?.trim() || '';
+    if (!text) return;
+    respondToAlert(form.dataset.apbReplyForm, { decision: 'answer', answer: text });
+    if (input) input.value = '';
+  });
+
+  // Alerts view click & inline action buttons
   $('alerts-list')?.addEventListener('click', (e) => {
+    const approveBtn = e.target.closest('[data-alert-approve]');
+    if (approveBtn) {
+      e.stopPropagation();
+      respondToAlert(approveBtn.dataset.alertApprove, { decision: 'allow' });
+      return;
+    }
+    const denyBtn = e.target.closest('[data-alert-deny]');
+    if (denyBtn) {
+      e.stopPropagation();
+      respondToAlert(denyBtn.dataset.alertDeny, { decision: 'deny' });
+      return;
+    }
+    const optBtn = e.target.closest('[data-alert-option]');
+    if (optBtn) {
+      e.stopPropagation();
+      respondToAlert(optBtn.dataset.alertId, { decision: 'answer', answer: optBtn.dataset.alertOption });
+      return;
+    }
     const swRow = e.target.closest('[data-open-swarm]');
     if (swRow) {
       openSwarmRoom(swRow.dataset.openSwarm, { returnView: 'alerts' });
@@ -4840,6 +5203,25 @@ function bindEvents() {
 /* ==================== BOOTSTRAP ==================== */
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const msg = event?.data;
+    if (!msg || msg.type !== 'agm-notif-action') return;
+    if (msg.action === 'approve' && msg.alertId) {
+      respondToAlert(msg.alertId, { decision: 'allow' });
+      return;
+    }
+    if (msg.action === 'deny' && msg.alertId) {
+      respondToAlert(msg.alertId, { decision: 'deny' });
+      return;
+    }
+    if (msg.swarmId) {
+      openSwarmRoom(msg.swarmId);
+    } else if (msg.conversationId) {
+      openChatSession(msg.conversationId);
+    } else {
+      openAlertsView();
+    }
+  });
   if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
     return;
   }

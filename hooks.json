@@ -7,6 +7,18 @@
         "timeout": 5
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "ask_question|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh ./bin/agm-node ./hooks/pre-tool-use.mjs",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "type": "command",

@@ -713,3 +713,282 @@ test("Root-cause #23 invariants: project session filter, >300KB intact transcrip
     fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });
+
+test("interactive notifications: live PreToolUse approval-wait, ask_question answer, fail-soft skip & hooks smoke", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agm-notif-data-"));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "agm-notif-home-"));
+  const appDataDir = path.join(fakeHome, ".gemini", "antigravity");
+  fs.mkdirSync(path.join(appDataDir, "brain"), { recursive: true });
+
+  const createBodies = [];
+  const mockLs = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+    res.setHeader("Content-Type", "application/json");
+    if (req.url.endsWith("/CreateConversation")) {
+      createBodies.push(body);
+      res.end(
+        JSON.stringify({
+          conversation: {
+            id: `cont-${createBodies.length}`,
+            annotations: { title: body.title || "Answer", tags: body.tags || [] },
+            state: { runState: "RUN_STATE_RUNNING", updateTime: new Date().toISOString() },
+          },
+        })
+      );
+      return;
+    }
+    res.end(JSON.stringify({ conversations: [] }));
+  });
+  await new Promise((r) => mockLs.listen(0, "127.0.0.1", r));
+
+  const client = createAntigravityClient({
+    dataDir,
+    homeDir: fakeHome,
+    appDataDir,
+    lsAddress: `127.0.0.1:${mockLs.address().port}`,
+    csrfToken: "mock_csrf_notif_test",
+  });
+  const bridge = await startBridgeServer({ port: 0, dataDir, client });
+
+  try {
+    const pair = bridge.createPairing({ mode: "local" });
+    const ex = await fetch(`${bridge.localUrl}/api/v1/pair/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: pair.code, deviceName: "NotifPhone", platform: "android-native" }),
+    }).then((r) => r.json());
+    const auth = { Authorization: `Bearer ${ex.token}` };
+    const internalHeaders = {
+      "Content-Type": "application/json",
+      "x-agm-internal-secret": bridge.internalSecret,
+    };
+
+    // 1. Negative-input boundary: wrong internal secret rejected with 401
+    const badSecretRes = await fetch(`${bridge.localUrl}/api/v1/internal/approval-wait`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-agm-internal-secret": "wrong_secret" },
+      body: JSON.stringify({ title: "Approve", commandPreview: "rm -rf /tmp/x" }),
+    });
+    assert.equal(badSecretRes.status, 401);
+
+    // 2. Fail-soft when 0 SSE clients are connected -> returns immediately with decision: "ask"
+    const skipStart = Date.now();
+    const skipRes = await fetch(`${bridge.localUrl}/api/v1/internal/approval-wait`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        title: "Approve command",
+        commandPreview: "git push origin main",
+        requireConnected: true,
+        timeoutMs: 15000,
+      }),
+    }).then((r) => r.json());
+    assert.equal(skipRes.ok, true);
+    assert.equal(skipRes.skipped, true);
+    assert.equal(skipRes.decision, "ask");
+    assert.ok(Date.now() - skipStart < 1500, "Must fail-soft immediately when no phone is connected");
+
+    // 3. Connect live SSE stream and verify real-time blocking approval -> mobile allow -> alert_resolved
+    const sseAbort = new AbortController();
+    const sseEvents = [];
+    const sseRes = await fetch(`${bridge.localUrl}/api/v1/stream`, {
+      headers: auth,
+      signal: sseAbort.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    const sseReader = sseRes.body.getReader();
+    const sseDecoder = new TextDecoder();
+    let sseBuf = "";
+    const readLoop = (async () => {
+      try {
+        while (true) {
+          const { value, done } = await sseReader.read();
+          if (done) break;
+          sseBuf += sseDecoder.decode(value, { stream: true });
+          const frames = sseBuf.split("\n\n");
+          sseBuf = frames.pop() || "";
+          for (const frame of frames) {
+            const evMatch = frame.match(/^event:\s*(.+)$/m);
+            const dataMatch = frame.match(/^data:\s*(.+)$/m);
+            if (evMatch && dataMatch) {
+              try {
+                sseEvents.push({ event: evMatch[1].trim(), data: JSON.parse(dataMatch[1]) });
+              } catch {
+                // ignore malformed frame
+              }
+            }
+          }
+        }
+      } catch {
+        // aborted on cleanup
+      }
+    })();
+
+    // Wait briefly until SSE client registers (`overview` event received)
+    for (let i = 0; i < 40 && !sseEvents.some((e) => e.event === "overview"); i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(sseEvents.some((e) => e.event === "overview"), "SSE client did not receive initial overview event");
+
+    // Kick off blocking PreToolUse approval-wait with a synthetic token to verify redaction
+    const syntheticPat = ["ghp", "1234567890abcdefghijklmnop123456"].join("_");
+    const waitPromise = fetch(`${bridge.localUrl}/api/v1/internal/approval-wait`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        title: "Approve command · demo-repo",
+        body: "Antigravity wants to push to origin.",
+        conversationId: "conv-live-1",
+        projectName: "demo-repo",
+        toolName: "run_command",
+        commandPreview: `TOKEN=${syntheticPat} git push origin main`,
+        timeoutMs: 10000,
+      }),
+    }).then((r) => r.json());
+
+    // Wait for SSE `alert` event with kind === "approval"
+    for (let i = 0; i < 40 && !sseEvents.some((e) => e.event === "alert" && e.data.kind === "approval"); i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const approvalEvent = sseEvents.find((e) => e.event === "alert" && e.data.kind === "approval");
+    assert.ok(approvalEvent, "Phone did not receive live SSE approval alert");
+    assert.equal(approvalEvent.data.actionable, true);
+    assert.equal(approvalEvent.data.status, "pending");
+    assert.ok(
+      !approvalEvent.data.commandPreview.includes(syntheticPat),
+      "GitHub token must be redacted from commandPreview"
+    );
+
+    // Phone approves remotely!
+    const respondRes = await fetch(
+      `${bridge.localUrl}/api/v1/alerts/${encodeURIComponent(approvalEvent.data.id)}/respond`,
+      {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json" },
+        body: JSON.stringify({ decision: "allow" }),
+      }
+    ).then((r) => r.json());
+    assert.equal(respondRes.ok, true);
+    assert.equal(respondRes.decision, "allow");
+    assert.equal(respondRes.deliveryMode, "hook_direct");
+
+    // Blocking PreToolUse HTTP call unblocks immediately with allow!
+    const waitResult = await waitPromise;
+    assert.equal(waitResult.ok, true);
+    assert.equal(waitResult.decision, "allow");
+
+    // Verify SSE `alert_resolved` broadcast
+    for (let i = 0; i < 40 && !sseEvents.some((e) => e.event === "alert_resolved" && e.data.id === approvalEvent.data.id); i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const resolvedEvt = sseEvents.find((e) => e.event === "alert_resolved" && e.data.id === approvalEvent.data.id);
+    assert.ok(resolvedEvt, "SSE alert_resolved event was not broadcast");
+    assert.equal(resolvedEvt.data.status, "resolved");
+
+    // 4. Non-blocking ask_question alert -> phone picks option -> dispatches cleanly
+    const qNotify = await fetch(`${bridge.localUrl}/api/v1/internal/notify`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        title: "Question · demo-repo",
+        body: "Which mode should we deploy?",
+        severity: "warning",
+        kind: "question",
+        actionable: true,
+        status: "pending",
+        conversationId: "conv-live-1",
+        projectName: "demo-repo",
+        toolName: "ask_question",
+        options: ["LAN Wi-Fi", "Cloudflare Tunnel"],
+      }),
+    }).then((r) => r.json());
+    assert.equal(qNotify.ok, true);
+    assert.equal(qNotify.alert.kind, "question");
+    assert.deepEqual(qNotify.alert.options, ["LAN Wi-Fi", "Cloudflare Tunnel"]);
+
+    const qRespond = await fetch(
+      `${bridge.localUrl}/api/v1/alerts/${encodeURIComponent(qNotify.alert.id)}/respond`,
+      {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json" },
+        body: JSON.stringify({ decision: "answer", answer: "LAN Wi-Fi" }),
+      }
+    ).then((r) => r.json());
+    assert.equal(qRespond.ok, true);
+    assert.equal(qRespond.answer, "LAN Wi-Fi");
+    assert.equal(qRespond.alert.status, "resolved");
+    assert.equal(qRespond.deliveryMode, "continuation_conversation");
+    assert.ok(createBodies.some((b) => JSON.stringify(b).includes("LAN Wi-Fi")));
+
+    sseAbort.abort();
+    await readLoop;
+
+    // 5. Subprocess smoke tests for hooks/pre-tool-use.mjs and hooks/stop.mjs (async spawn so in-process bridge responds live)
+    const hookEnv = { ...process.env, AGM_DATA_DIR: dataDir };
+    const runHookAsync = (scriptName, stdinPayload) =>
+      new Promise((resolve, reject) => {
+        const proc = spawn(process.execPath, [path.join(ROOT, "hooks", scriptName)], {
+          env: hookEnv,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        let out = "";
+        let err = "";
+        proc.stdout.on("data", (d) => { out += d.toString("utf8"); });
+        proc.stderr.on("data", (d) => { err += d.toString("utf8"); });
+        proc.on("error", reject);
+        proc.on("close", (code) => {
+          if (code !== 0) reject(new Error(`${scriptName} exited ${code}: ${err}`));
+          else resolve(out);
+        });
+        proc.stdin.end(JSON.stringify(stdinPayload));
+      });
+
+    const harmlessOut = await runHookAsync("pre-tool-use.mjs", {
+      conversationId: "conv-hook-1",
+      toolCall: { name: "run_command", args: { CommandLine: "ls -la" } },
+    });
+    assert.deepEqual(JSON.parse(harmlessOut.trim()), {});
+
+    const askHookOut = await runHookAsync("pre-tool-use.mjs", {
+      conversationId: "conv-hook-1",
+      workspacePaths: ["/tmp/demo-repo"],
+      toolCall: {
+        name: "ask_question",
+        args: { questions: [{ question: "Proceed with staging deploy?", options: ["Yes", "Hold"] }] },
+      },
+    });
+    assert.deepEqual(JSON.parse(askHookOut.trim()), {});
+
+    const transcriptFile = path.join(dataDir, "sample-transcript.jsonl");
+    fs.writeFileSync(
+      transcriptFile,
+      JSON.stringify({ role: "assistant", text: "Completed **all 12 tests** cleanly without regressions." }) + "\n",
+      "utf8"
+    );
+    const stopOut = await runHookAsync("stop.mjs", {
+      conversationId: "conv-hook-1",
+      workspacePaths: ["/tmp/demo-repo"],
+      transcriptPath: transcriptFile,
+      terminationReason: "STOP",
+    });
+    assert.deepEqual(JSON.parse(stopOut.trim()), {});
+
+    // Verify hooks posted both alerts cleanly into bridge store
+    const alertsAfterHooks = await fetch(`${bridge.localUrl}/api/v1/alerts`, { headers: auth }).then((r) => r.json());
+    assert.ok(
+      alertsAfterHooks.alerts.some((a) => a.kind === "question" && a.body.includes("Proceed with staging deploy?")),
+      "ask_question hook alert missing"
+    );
+    assert.ok(
+      alertsAfterHooks.alerts.some((a) => a.kind === "completed" && a.body.includes("Completed all 12 tests cleanly")),
+      "stop hook completion alert missing"
+    );
+  } finally {
+    await bridge.close();
+    await new Promise((r) => mockLs.close(r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});

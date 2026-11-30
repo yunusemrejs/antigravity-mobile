@@ -14,16 +14,21 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import io.github.yunusemrejs.antigravitymobile.MainActivity
 import io.github.yunusemrejs.antigravitymobile.R
+import io.github.yunusemrejs.antigravitymobile.data.AlertItem
 
 /**
- * Foreground & notification helper for Antigravity Mobile.
+ * Foreground & interactive notification helper for Antigravity Mobile.
  *
- * Manages:
- * 1. High-priority session/swarm alert channel (`agm_alerts`) when tasks finish, error, or ask approval.
- * 2. Silent ongoing monitor channel (`agm_monitor`) for optional background SSE bridge monitoring.
+ * Manages three dedicated Android notification channels:
+ * 1. `agm_action_required` — Heads-up double-pulse vibration for model questions & command approvals
+ *    with 1-tap Approve/Deny/Option actions and Android inline Direct Reply (`RemoteInput`).
+ * 2. `agm_alerts` — High-priority notifications for session completions, errors, and swarm alerts
+ *    with inline quick follow-up reply.
+ * 3. `agm_monitor` — Silent ongoing foreground channel while monitoring the live SSE bridge.
  */
 class AntigravityMonitorService : Service() {
 
@@ -69,6 +74,7 @@ class AntigravityMonitorService : Service() {
     }
 
     companion object {
+        const val CHANNEL_ACTION_REQUIRED = "agm_action_required"
         const val CHANNEL_ALERTS = "agm_alerts"
         const val CHANNEL_MONITOR = "agm_monitor"
 
@@ -82,12 +88,34 @@ class AntigravityMonitorService : Service() {
         const val EXTRA_BODY = "alert_body"
         const val EXTRA_SEVERITY = "alert_severity"
         const val EXTRA_CONVERSATION_ID = "conversation_id"
+        const val EXTRA_ALERT_ID = "alert_id"
 
         private const val ONGOING_NOTIFICATION_ID = 18765
+        private const val COLOR_EMERALD = 0xFF10A37F.toInt()
+        private const val COLOR_AMBER = 0xFFF59E0B.toInt()
+        private const val COLOR_ROSE = 0xFFEF4444.toInt()
+
+        fun notificationIdFor(alertId: String): Int {
+            val seed = alertId.ifBlank { "agm_alert" }
+            return ((seed.hashCode() and 0x7FFFFFFF) % 100000) + 2000
+        }
 
         fun ensureChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            val actionChannel = NotificationChannel(
+                CHANNEL_ACTION_REQUIRED,
+                context.getString(R.string.notification_channel_action_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = context.getString(R.string.notification_channel_action_desc)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 180L, 90L, 220L)
+                enableLights(true)
+                lightColor = COLOR_AMBER
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
 
             val alertsChannel = NotificationChannel(
                 CHANNEL_ALERTS,
@@ -96,6 +124,10 @@ class AntigravityMonitorService : Service() {
             ).apply {
                 description = context.getString(R.string.notification_channel_alerts_desc)
                 enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 140L)
+                enableLights(true)
+                lightColor = COLOR_EMERALD
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
 
             val monitorChannel = NotificationChannel(
@@ -107,6 +139,7 @@ class AntigravityMonitorService : Service() {
                 setShowBadge(false)
             }
 
+            manager.createNotificationChannel(actionChannel)
             manager.createNotificationChannel(alertsChannel)
             manager.createNotificationChannel(monitorChannel)
         }
@@ -138,6 +171,52 @@ class AntigravityMonitorService : Service() {
             context.startService(intent)
         }
 
+        fun cancelAlertNotification(context: Context, alertId: String) {
+            if (alertId.isBlank()) return
+            runCatching {
+                NotificationManagerCompat.from(context).cancel(notificationIdFor(alertId))
+            }
+        }
+
+        fun postResolutionFeedback(
+            context: Context,
+            alertId: String,
+            title: String,
+            summary: String,
+            conversationId: String? = null,
+        ) {
+            ensureChannels(context)
+            if (!hasNotificationPermission(context)) return
+            val notifId = notificationIdFor(alertId)
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (!conversationId.isNullOrBlank()) {
+                    putExtra(EXTRA_CONVERSATION_ID, conversationId)
+                }
+            }
+            val openPendingIntent = PendingIntent.getActivity(
+                context,
+                notifId,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setSubText("Antigravity Mobile")
+                .setContentTitle(title)
+                .setContentText(summary)
+                .setColor(COLOR_EMERALD)
+                .setSilent(true)
+                .setAutoCancel(true)
+                .setTimeoutAfter(4000L)
+                .setContentIntent(openPendingIntent)
+                .build()
+
+            runCatching {
+                NotificationManagerCompat.from(context).notify(notifId, notification)
+            }
+        }
+
         fun postAlertNotification(
             context: Context,
             title: String,
@@ -145,41 +224,176 @@ class AntigravityMonitorService : Service() {
             severity: String = "info",
             conversationId: String? = null,
         ) {
+            postAlertNotification(
+                context = context,
+                alert = AlertItem(
+                    id = conversationId ?: title,
+                    title = title,
+                    body = body,
+                    severity = severity,
+                    conversationId = conversationId,
+                ),
+            )
+        }
+
+        fun postAlertNotification(
+            context: Context,
+            alert: AlertItem,
+        ) {
             ensureChannels(context)
             if (!hasNotificationPermission(context)) return
 
+            val alertId = alert.id.ifBlank { alert.conversationId ?: alert.title }
+            val notifId = notificationIdFor(alertId)
+            val kind = alert.kind.lowercase()
+            val severity = alert.severity.lowercase()
+            val isActionNeeded = alert.isPendingAction && (kind == "approval" || kind == "question")
+
+            val channelId = if (isActionNeeded) CHANNEL_ACTION_REQUIRED else CHANNEL_ALERTS
+            val accentColor = when {
+                kind == "approval" || kind == "question" -> COLOR_AMBER
+                kind == "error" || severity == "error" || severity == "critical" -> COLOR_ROSE
+                else -> COLOR_EMERALD
+            }
+
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                if (!conversationId.isNullOrBlank()) {
-                    putExtra(EXTRA_CONVERSATION_ID, conversationId)
+                putExtra(EXTRA_ALERT_ID, alertId)
+                if (!alert.conversationId.isNullOrBlank()) {
+                    putExtra(EXTRA_CONVERSATION_ID, alert.conversationId)
                 }
             }
-            val pendingIntent = PendingIntent.getActivity(
+            val immutableFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val mutableReplyFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+
+            val openPendingIntent = PendingIntent.getActivity(
                 context,
-                (conversationId ?: title).hashCode(),
+                notifId,
                 openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                immutableFlags,
             )
 
-            val priority = when (severity.lowercase()) {
-                "error", "critical", "approval" -> NotificationCompat.PRIORITY_HIGH
-                "warning", "warn" -> NotificationCompat.PRIORITY_DEFAULT
-                else -> NotificationCompat.PRIORITY_DEFAULT
+            val expandedText = buildString {
+                if (alert.body.isNotBlank()) append(alert.body.trim())
+                if (!alert.commandPreview.isNullOrBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("$ ")
+                    append(alert.commandPreview.trim())
+                }
+                if (alert.options.isNotEmpty()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Options: ")
+                    append(alert.options.take(4).joinToString(" · "))
+                }
+            }.ifBlank { alert.title }
+
+            val subText = alert.projectName?.takeIf { it.isNotBlank() } ?: "Antigravity Mobile"
+            val builder = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setSubText(subText)
+                .setContentTitle(alert.title.ifBlank { "Antigravity Mobile" })
+                .setContentText(alert.body.ifBlank { expandedText })
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText(expandedText)
+                        .setSummaryText(
+                            when (kind) {
+                                "approval" -> "Approval required"
+                                "question" -> "Waiting for your answer"
+                                "completed" -> "Session finished"
+                                "error" -> "Needs attention"
+                                else -> subText
+                            },
+                        ),
+                )
+                .setColor(accentColor)
+                .setPriority(
+                    if (isActionNeeded || kind == "error" || severity == "error" || severity == "critical") {
+                        NotificationCompat.PRIORITY_HIGH
+                    } else {
+                        NotificationCompat.PRIORITY_DEFAULT
+                    },
+                )
+                .setCategory(
+                    if (isActionNeeded) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_STATUS,
+                )
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(openPendingIntent)
+
+            fun buildReceiverIntent(action: String, optionText: String? = null): Intent =
+                Intent(context, NotificationActionReceiver::class.java).apply {
+                    this.action = action
+                    putExtra(NotificationActionReceiver.EXTRA_ALERT_ID, alertId)
+                    putExtra(NotificationActionReceiver.EXTRA_ALERT_TITLE, alert.title)
+                    if (!alert.conversationId.isNullOrBlank()) {
+                        putExtra(NotificationActionReceiver.EXTRA_CONVERSATION_ID, alert.conversationId)
+                    }
+                    if (!optionText.isNullOrBlank()) {
+                        putExtra(NotificationActionReceiver.EXTRA_OPTION_TEXT, optionText)
+                    }
+                }
+
+            fun buildDirectReplyAction(label: String, hint: String, slot: Int): NotificationCompat.Action {
+                val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT_REPLY)
+                    .setLabel(hint)
+                    .build()
+                val replyPi = PendingIntent.getBroadcast(
+                    context,
+                    notifId * 10 + slot,
+                    buildReceiverIntent(NotificationActionReceiver.ACTION_INLINE_REPLY),
+                    mutableReplyFlags,
+                )
+                return NotificationCompat.Action.Builder(0, label, replyPi)
+                    .addRemoteInput(remoteInput)
+                    .setAllowGeneratedReplies(true)
+                    .build()
             }
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(priority)
-                .setAutoCancel(true)
-                .setContentIntent(pendingIntent)
-                .build()
+            if (alert.id.isNotBlank()) {
+                when {
+                    kind == "approval" && alert.isPendingAction -> {
+                        val approvePi = PendingIntent.getBroadcast(
+                            context,
+                            notifId * 10 + 1,
+                            buildReceiverIntent(NotificationActionReceiver.ACTION_APPROVE),
+                            immutableFlags,
+                        )
+                        val denyPi = PendingIntent.getBroadcast(
+                            context,
+                            notifId * 10 + 2,
+                            buildReceiverIntent(NotificationActionReceiver.ACTION_DENY),
+                            immutableFlags,
+                        )
+                        builder.addAction(0, "Approve", approvePi)
+                        builder.addAction(0, "Deny", denyPi)
+                        builder.addAction(buildDirectReplyAction("Reply", "Add instructions…", 3))
+                    }
+                    kind == "question" && alert.isPendingAction -> {
+                        alert.options.take(2).forEachIndexed { idx, opt ->
+                            val cleanOpt = opt.trim()
+                            if (cleanOpt.isNotEmpty()) {
+                                val shortLabel = if (cleanOpt.length > 22) cleanOpt.take(21) + "…" else cleanOpt
+                                val optPi = PendingIntent.getBroadcast(
+                                    context,
+                                    notifId * 10 + (idx + 1),
+                                    buildReceiverIntent(NotificationActionReceiver.ACTION_SELECT_OPTION, cleanOpt),
+                                    immutableFlags,
+                                )
+                                builder.addAction(0, shortLabel, optPi)
+                            }
+                        }
+                        builder.addAction(buildDirectReplyAction("Answer", "Type your answer…", 3))
+                    }
+                    !alert.conversationId.isNullOrBlank() -> {
+                        builder.addAction(buildDirectReplyAction("Reply", "Send follow-up…", 4))
+                    }
+                }
+            }
 
-            val notifId = ((conversationId ?: title).hashCode() and 0x7FFFFFFF).coerceAtLeast(1000)
             runCatching {
-                NotificationManagerCompat.from(context).notify(notifId, notification)
+                NotificationManagerCompat.from(context).notify(notifId, builder.build())
             }
         }
 
