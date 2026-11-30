@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Regenerated all repository screenshots (`docs/screenshots/01`–`06`) using 100% air-gapped synthetic demo data.
 
 ### Fixed
+- **QR Re-Scan Deadlock After Failed Pairing Attempt (`android/`, `mobile-web/`):**
+  - Replaced the fragile `LaunchedEffect(isPairing)` boolean unlock in `QrPairScreen.kt` (which could stay permanently locked on same-frame pairing failures or hang up to 35s on unreachable LAN IPs) with a thread-safe `QrRescanGate` driven by monotonic `pairingAttemptId`, cancellable fail-fast pairing (`6s` connect / `10s` call timeout + instant OkHttp `call.cancel()`), immediate acceptance of any new QR code, 4s same-QR spam cooldown, 1-tap `Cancel` / `Rescan` actions, and clean CameraX `unbindAll()` on tab switch/dispose.
+  - Hardened the PWA camera QR flow (`mobile-web/app.js`, `index.html`, `sw.js`) with a 10s `AbortController` timeout, defensive stream cleanup before re-opening the scanner, a 1-tap **Scan Another QR** retry button, and stale `#pair=` URL hash cleanup.
 - **macOS APFS Floating-Point `mtimeMs` Crash in Native Android Client:** Node.js `fs.statSync().mtimeMs` returns sub-millisecond floating-point numbers on APFS (for example `1795998623021.0103`), which caused strict Kotlin `kotlinx.serialization` `Long` deserialization to fail at `$.swarm.mtimeMs` when opening swarm-backed sessions, swarms, or overview payloads.
   - Truncated all emitted `mtimeMs` and integer counter fields (`stepIndex`, `inputTokens`, `outputTokens`, `seq`, `lastReadSeq`) with `Math.trunc(...)` in `server/antigravity-client.mjs` and normalized `plan.json` `tasks` / `threads` shapes.
   - Added `FlexibleLongSerializer` in `android/.../data/Models.kt` so the native Android app cleanly decodes integer, floating-point, or string epoch timestamps (`Swarm.mtimeMs`, `HealthResponse.uptimeSec`, `Overview.uptimeSec`) even when talking to `v1.0.0` bridges.

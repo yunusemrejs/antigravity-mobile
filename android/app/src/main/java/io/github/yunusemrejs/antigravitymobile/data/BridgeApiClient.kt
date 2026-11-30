@@ -1,7 +1,10 @@
 package io.github.yunusemrejs.antigravitymobile.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.encodeToString
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -78,6 +81,15 @@ class BridgeApiClient(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
+    // Dedicated fail-fast client for QR pairing so unreachable LAN IPs never freeze re-scanning
+    private val pairingClient: OkHttpClient = restClient.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
     fun clearHttpCache() {
         etagCache.clear()
     }
@@ -112,6 +124,7 @@ class BridgeApiClient(
                     platform = platform,
                 )
             ),
+            httpClient = pairingClient,
         )
 
     // -----------------------------------------------------------------------
@@ -471,8 +484,9 @@ class BridgeApiClient(
         queryParams: Map<String, String> = emptyMap(),
         bodyJson: String? = null,
         extraHeaders: Map<String, String> = emptyMap(),
+        httpClient: OkHttpClient = restClient,
     ): Result<T> = withContext(Dispatchers.IO) {
-        runCatching {
+        val result = runCatching {
             val normalizedBase = PairingUriParser.normalizeBaseUrl(baseUrl).getOrThrow()
             val url = buildUrl(normalizedBase, path, queryParams)
             val requestBody = when {
@@ -501,33 +515,46 @@ class BridgeApiClient(
                 etagCache.clear()
             }
 
-            restClient.newCall(builder.build()).execute().use { response ->
-                if (response.code == 304 && cachedEntry != null) {
-                    return@use json.decodeFromString<T>(cachedEntry.body)
+            val call = httpClient.newCall(builder.build())
+            val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+                if (cause is CancellationException) {
+                    call.cancel()
                 }
-                val rawBody = response.body?.string().orEmpty()
-                if (response.code == 401) {
-                    etagCache.clear()
-                    val serverMsg = parseErrorMessage(rawBody)
-                    throw UnauthorizedBridgeException(serverMsg ?: "Unauthorized (HTTP 401)")
-                }
-                if (!response.isSuccessful) {
-                    val serverMsg = parseErrorMessage(rawBody)
-                    throw BridgeHttpException(
-                        response.code,
-                        serverMsg ?: "Bridge request failed (HTTP ${response.code})",
-                    )
-                }
-                if (method == "GET") {
-                    val responseEtag = response.header("ETag")
-                    if (!responseEtag.isNullOrBlank() && rawBody.isNotBlank()) {
-                        if (etagCache.size > 48) etagCache.clear()
-                        etagCache[url] = CachedEtagEntry(responseEtag, rawBody)
+            }
+            try {
+                call.execute().use { response ->
+                    if (response.code == 304 && cachedEntry != null) {
+                        return@use json.decodeFromString<T>(cachedEntry.body)
                     }
+                    val rawBody = response.body?.string().orEmpty()
+                    if (response.code == 401) {
+                        etagCache.clear()
+                        val serverMsg = parseErrorMessage(rawBody)
+                        throw UnauthorizedBridgeException(serverMsg ?: "Unauthorized (HTTP 401)")
+                    }
+                    if (!response.isSuccessful) {
+                        val serverMsg = parseErrorMessage(rawBody)
+                        throw BridgeHttpException(
+                            response.code,
+                            serverMsg ?: "Bridge request failed (HTTP ${response.code})",
+                        )
+                    }
+                    if (method == "GET") {
+                        val responseEtag = response.header("ETag")
+                        if (!responseEtag.isNullOrBlank() && rawBody.isNotBlank()) {
+                            if (etagCache.size > 48) etagCache.clear()
+                            etagCache[url] = CachedEtagEntry(responseEtag, rawBody)
+                        }
+                    }
+                    json.decodeFromString<T>(rawBody)
                 }
-                json.decodeFromString<T>(rawBody)
+            } finally {
+                cancelHandle?.dispose()
             }
         }
+        val ex = result.exceptionOrNull()
+        if (ex is CancellationException) throw ex
+        result
     }
 
     private fun parseErrorMessage(rawBody: String): String? {

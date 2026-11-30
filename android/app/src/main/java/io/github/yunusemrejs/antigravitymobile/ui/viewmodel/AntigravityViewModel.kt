@@ -71,6 +71,7 @@ data class AntigravityUiState(
     val credentials: StoredCredentials? = null,
     val isPairing: Boolean = false,
     val pairingError: String? = null,
+    val pairingAttemptId: Long = 0L,
 
     val streamState: StreamConnectionState = StreamConnectionState.DISCONNECTED,
     val isRefreshing: Boolean = false,
@@ -188,6 +189,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
 
     private var activeEventSource: EventSource? = null
     private var reconnectJob: Job? = null
+    private var pairingJob: Job? = null
     private var continuationPollJob: Job? = null
     private var reconnectAttempt: Int = 0
 
@@ -217,14 +219,40 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         PairingUriParser.parse(rawUri)
             .onSuccess { payload -> pairWithPayload(payload) }
             .onFailure { err ->
-                _uiState.update { it.copy(pairingError = err.message ?: "Invalid pairing link") }
+                _uiState.update {
+                    it.copy(
+                        isPairing = false,
+                        pairingError = err.message ?: "Invalid pairing link",
+                        pairingAttemptId = it.pairingAttemptId + 1L,
+                    )
+                }
             }
     }
 
+    fun cancelPairing() {
+        pairingJob?.cancel()
+        pairingJob = null
+        _uiState.update {
+            it.copy(
+                isPairing = false,
+                pairingError = null,
+                pairingAttemptId = it.pairingAttemptId + 1L,
+            )
+        }
+    }
+
     fun pairWithPayload(payload: PairingPayload) {
-        if (_uiState.value.isPairing) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isPairing = true, pairingError = null) }
+        // Cancel any lingering slow/stale pairing request so scanning a second QR always works immediately
+        pairingJob?.cancel()
+        val attemptId = _uiState.value.pairingAttemptId + 1L
+        pairingJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isPairing = true,
+                    pairingError = null,
+                    pairingAttemptId = attemptId,
+                )
+            }
             val deviceLabel = buildDeviceDisplayName()
             api.exchangePairingCode(
                 baseUrl = payload.baseUrl,
@@ -237,6 +265,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                         it.copy(
                             isPairing = false,
                             pairingError = res.error ?: "Bridge rejected pairing code",
+                            pairingAttemptId = it.pairingAttemptId + 1L,
                         )
                     }
                     return@onSuccess
@@ -255,6 +284,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                         currentDeviceId = creds.deviceId,
                         isPairing = false,
                         pairingError = null,
+                        pairingAttemptId = it.pairingAttemptId + 1L,
                         bannerMessage = "Paired with ${creds.hostName}",
                     )
                 }
@@ -264,6 +294,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                     it.copy(
                         isPairing = false,
                         pairingError = err.message ?: "Unable to connect to Antigravity bridge",
+                        pairingAttemptId = it.pairingAttemptId + 1L,
                     )
                 }
             }
@@ -272,18 +303,33 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
 
     fun pairManually(baseUrl: String, code: String) {
         val normalizedUrl = PairingUriParser.normalizeBaseUrl(baseUrl).getOrElse { err ->
-            _uiState.update { it.copy(pairingError = err.message) }
+            _uiState.update {
+                it.copy(
+                    pairingError = err.message,
+                    pairingAttemptId = it.pairingAttemptId + 1L,
+                )
+            }
             return
         }
         val normalizedCode = PairingUriParser.normalizePairingCode(code).getOrElse { err ->
-            _uiState.update { it.copy(pairingError = err.message) }
+            _uiState.update {
+                it.copy(
+                    pairingError = err.message,
+                    pairingAttemptId = it.pairingAttemptId + 1L,
+                )
+            }
             return
         }
         pairWithPayload(PairingPayload(baseUrl = normalizedUrl, code = normalizedCode))
     }
 
     fun clearPairingError() {
-        _uiState.update { it.copy(pairingError = null) }
+        _uiState.update {
+            it.copy(
+                pairingError = null,
+                pairingAttemptId = it.pairingAttemptId + 1L,
+            )
+        }
     }
 
     fun dismissMessages() {

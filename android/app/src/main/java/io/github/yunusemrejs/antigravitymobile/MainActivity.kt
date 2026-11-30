@@ -63,8 +63,10 @@ class MainActivity : ComponentActivity() {
                         QrPairScreen(
                             isPairing = uiState.isPairing,
                             errorMessage = uiState.pairingError,
+                            pairingAttemptId = uiState.pairingAttemptId,
                             onPairPayload = viewModel::pairWithPayload,
                             onManualPair = viewModel::pairManually,
+                            onCancelPairing = viewModel::cancelPairing,
                             onClearError = viewModel::clearPairingError,
                         )
                     } else {

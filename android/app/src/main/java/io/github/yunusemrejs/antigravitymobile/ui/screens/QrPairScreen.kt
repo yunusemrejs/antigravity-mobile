@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,18 +91,66 @@ import io.github.yunusemrejs.antigravitymobile.data.PairingUriParser
 import io.github.yunusemrejs.antigravitymobile.ui.components.AntigravityLogoMark
 import io.github.yunusemrejs.antigravitymobile.ui.theme.LocalAntigravityStatusColors
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Thread-safe QR scan gate that prevents 30fps duplicate-submission loops on the same failed QR
+ * while ALWAYS allowing immediate re-scanning of a new/different QR code after any failure or cancel.
+ */
+internal class QrRescanGate(
+    private val sameQrCooldownMs: Long = 4_000L,
+) {
+    private var inFlight: Boolean = false
+    private var activeQr: String? = null
+    private var lastFailedQr: String? = null
+    private var lastFailedAtMs: Long = 0L
+
+    @Synchronized
+    fun tryAcquire(rawQr: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (inFlight) return false
+        if (rawQr == lastFailedQr && (nowMs - lastFailedAtMs) < sameQrCooldownMs) {
+            return false
+        }
+        inFlight = true
+        activeQr = rawQr
+        return true
+    }
+
+    @Synchronized
+    fun onPairingFinished(failed: Boolean, nowMs: Long = System.currentTimeMillis()) {
+        if (failed && activeQr != null) {
+            lastFailedQr = activeQr
+            lastFailedAtMs = nowMs
+        } else if (!failed) {
+            lastFailedQr = null
+            lastFailedAtMs = 0L
+        }
+        inFlight = false
+        activeQr = null
+    }
+
+    @Synchronized
+    fun reset() {
+        inFlight = false
+        activeQr = null
+        lastFailedQr = null
+        lastFailedAtMs = 0L
+    }
+}
 
 @Composable
 fun QrPairScreen(
     isPairing: Boolean,
     errorMessage: String?,
+    pairingAttemptId: Long = 0L,
     onPairPayload: (PairingPayload) -> Unit,
     onManualPair: (baseUrl: String, code: String) -> Unit,
+    onCancelPairing: () -> Unit = {},
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var manualResetNonce by remember { mutableIntStateOf(0) }
     val statusColors = LocalAntigravityStatusColors.current
 
     Column(
@@ -180,7 +231,7 @@ fun QrPairScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ErrorOutline,
@@ -193,7 +244,18 @@ fun QrPairScreen(
                         text = errorMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (selectedTab == 0 && !isPairing) {
+                        TextButton(
+                            onClick = {
+                                manualResetNonce += 1
+                                onClearError()
+                            },
+                        ) {
+                            Text("Retry")
+                        }
+                    }
                 }
             }
         }
@@ -201,8 +263,17 @@ fun QrPairScreen(
         if (selectedTab == 0) {
             CameraQrScannerTab(
                 isPairing = isPairing,
-                onQrDetected = { rawQr ->
-                    PairingUriParser.parse(rawQr).onSuccess(onPairPayload)
+                hasError = !errorMessage.isNullOrBlank(),
+                pairingAttemptId = pairingAttemptId,
+                resetNonce = manualResetNonce,
+                onQrPayload = onPairPayload,
+                onCancelPairing = {
+                    manualResetNonce += 1
+                    onCancelPairing()
+                },
+                onManualRescan = {
+                    manualResetNonce += 1
+                    onClearError()
                 },
                 onSwitchToManual = { selectedTab = 1 },
                 modifier = Modifier.weight(1f),
@@ -244,12 +315,18 @@ fun QrPairScreen(
 @Composable
 private fun CameraQrScannerTab(
     isPairing: Boolean,
-    onQrDetected: (String) -> Unit,
+    hasError: Boolean,
+    pairingAttemptId: Long,
+    resetNonce: Int,
+    onQrPayload: (PairingPayload) -> Unit,
+    onCancelPairing: () -> Unit,
+    onManualRescan: () -> Unit,
     onSwitchToManual: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnQrPayload by rememberUpdatedState(onQrPayload)
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -257,8 +334,10 @@ private fun CameraQrScannerTab(
         )
     }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var invalidQrNotice by remember { mutableStateOf<String?>(null) }
     var lastDetectedHost by remember { mutableStateOf<String?>(null) }
-    val scanLock = remember { AtomicBoolean(false) }
+    val rescanGate = remember { QrRescanGate() }
+    val cameraProviderRef = remember { AtomicReference<ProcessCameraProvider?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -266,9 +345,18 @@ private fun CameraQrScannerTab(
         hasCameraPermission = granted
     }
 
-    LaunchedEffect(isPairing) {
+    // Unlock scanner on EVERY pairing state or attempt transition (even fast same-frame failures!)
+    LaunchedEffect(isPairing, pairingAttemptId, hasError) {
         if (!isPairing) {
-            scanLock.set(false)
+            rescanGate.onPairingFinished(failed = hasError)
+        }
+    }
+
+    // Explicit user retry/cancel clears same-QR cooldown immediately
+    LaunchedEffect(resetNonce) {
+        if (resetNonce > 0) {
+            rescanGate.reset()
+            invalidQrNotice = null
         }
     }
 
@@ -340,8 +428,10 @@ private fun CameraQrScannerTab(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
         onDispose {
+            rescanGate.reset()
+            runCatching { cameraProviderRef.getAndSet(null)?.unbindAll() }
             analyzerExecutor.shutdown()
         }
     }
@@ -364,6 +454,7 @@ private fun CameraQrScannerTab(
                     {
                         runCatching {
                             val cameraProvider = cameraProviderFuture.get()
+                            cameraProviderRef.set(cameraProvider)
                             val preview = Preview.Builder().build().also {
                                 it.surfaceProvider = previewView.surfaceProvider
                             }
@@ -384,16 +475,24 @@ private fun CameraQrScannerTab(
 
                             imageAnalysis.setAnalyzer(analyzerExecutor) { imageProxy ->
                                 try {
-                                    if (scanLock.get()) return@setAnalyzer
                                     val decodedText = decodeQrFromImageProxy(imageProxy, zxingReader)
                                         ?: return@setAnalyzer
-                                    val parsed = PairingUriParser.parse(decodedText).getOrNull()
-                                        ?: return@setAnalyzer
-
-                                    if (scanLock.compareAndSet(false, true)) {
-                                        lastDetectedHost = parsed.hostName ?: "Antigravity Bridge"
+                                    val parseResult = PairingUriParser.parse(decodedText)
+                                    val parsed = parseResult.getOrNull()
+                                    if (parsed == null) {
+                                        val msg = parseResult.exceptionOrNull()?.message
+                                            ?: "Not an Antigravity pairing QR code"
                                         ContextCompat.getMainExecutor(ctx).execute {
-                                            onQrDetected(decodedText)
+                                            invalidQrNotice = msg
+                                        }
+                                        return@setAnalyzer
+                                    }
+
+                                    if (rescanGate.tryAcquire(decodedText)) {
+                                        ContextCompat.getMainExecutor(ctx).execute {
+                                            invalidQrNotice = null
+                                            lastDetectedHost = parsed.hostName ?: "Antigravity Bridge"
+                                            latestOnQrPayload(parsed)
                                         }
                                     }
                                 } finally {
@@ -432,6 +531,8 @@ private fun CameraQrScannerTab(
                         width = 2.5.dp,
                         color = if (isPairing) {
                             LocalAntigravityStatusColors.current.running
+                        } else if (hasError) {
+                            LocalAntigravityStatusColors.current.waiting
                         } else {
                             MaterialTheme.colorScheme.primary
                         },
@@ -440,7 +541,7 @@ private fun CameraQrScannerTab(
             )
         }
 
-        // Bottom caption / status pill
+        // Bottom caption / status pill with 1-tap Cancel or Scan Again
         Surface(
             color = Color(0xD9171717),
             shape = RoundedCornerShape(16.dp),
@@ -452,7 +553,7 @@ private fun CameraQrScannerTab(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 if (isPairing) {
                     CircularProgressIndicator(
@@ -464,7 +565,11 @@ private fun CameraQrScannerTab(
                         text = "Pairing with ${lastDetectedHost ?: "Bridge"}…",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White,
+                        modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = onCancelPairing) {
+                        Text("Cancel", color = Color(0xFFFCA5A5))
+                    }
                 } else if (!cameraError.isNullOrBlank()) {
                     Text(
                         text = cameraError.orEmpty(),
@@ -472,6 +577,30 @@ private fun CameraQrScannerTab(
                         color = LocalAntigravityStatusColors.current.error,
                         textAlign = TextAlign.Center,
                     )
+                } else if (!invalidQrNotice.isNullOrBlank()) {
+                    Text(
+                        text = invalidQrNotice.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LocalAntigravityStatusColors.current.waiting,
+                        textAlign = TextAlign.Center,
+                    )
+                } else if (hasError) {
+                    Text(
+                        text = "Point at a new QR code to retry",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFE2E8F0),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onManualRescan) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Rescan", color = Color.White)
+                    }
                 } else {
                     Text(
                         text = "Align the QR code from Antigravity Mobile Hub inside the frame",

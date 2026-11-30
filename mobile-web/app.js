@@ -94,6 +94,7 @@ let chatPollTimer = null;
 let scannerStream = null;
 let scannerRaf = 0;
 let scannerActive = false;
+let pairingAbortController = null;
 
 /* ==================== DOM & SECURITY HELPERS ==================== */
 const $ = (id) => document.getElementById(id);
@@ -991,15 +992,37 @@ async function exchangePairing({ baseUrl, code, deviceName, hostNameHint = '' })
     throw new Error('Enter the 8-character pairing code (XXXX-XXXX).');
   }
 
-  const res = await fetch(`${cleanUrl}/api/v1/pair/exchange`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      code: formattedCode,
-      deviceName: (deviceName || detectDeviceName() || 'Android Web').trim(),
-      platform: 'android-pwa',
-    }),
-  });
+  // Abort any lingering prior pairing request and fail fast (10s) on dead LAN IPs
+  if (pairingAbortController) {
+    try { pairingAbortController.abort(); } catch { /* ignore */ }
+  }
+  const controller = new AbortController();
+  pairingAbortController = controller;
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+  let res;
+  try {
+    res = await fetch(`${cleanUrl}/api/v1/pair/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        code: formattedCode,
+        deviceName: (deviceName || detectDeviceName() || 'Android Web').trim(),
+        platform: 'android-pwa',
+      }),
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Bridge unreachable or pairing cancelled. Scan a fresh QR code or check your Wi-Fi / Tunnel.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    if (pairingAbortController === controller) {
+      pairingAbortController = null;
+    }
+  }
 
   let data = null;
   try {
@@ -4063,6 +4086,15 @@ function supportsNativeQrScanner() {
 }
 
 async function startCameraScanner() {
+  // Always clean up any previous scanner session or hung pairing attempt before starting a new scan
+  stopCameraScanner();
+  if (pairingAbortController) {
+    try { pairingAbortController.abort(); } catch { /* ignore */ }
+    pairingAbortController = null;
+  }
+  if ($('pair-auto-card')) $('pair-auto-card').hidden = true;
+  if ($('pair-form-error')) $('pair-form-error').hidden = true;
+
   if (!supportsNativeQrScanner()) {
     showToast('Camera QR scanner requires Android Chrome. Use manual code below.', 'info', 4000);
     $('input-pair-code')?.focus();
@@ -4103,7 +4135,9 @@ async function startCameraScanner() {
       } catch {
         // Ignore transient frame errors
       }
-      scannerRaf = requestAnimationFrame(scanLoop);
+      if (scannerActive) {
+        scannerRaf = requestAnimationFrame(scanLoop);
+      }
     };
     scannerRaf = requestAnimationFrame(scanLoop);
   } catch (err) {
@@ -4162,15 +4196,19 @@ function showConnectedShell() {
 
 async function completePairingFlow(payload, { isAuto = false } = {}) {
   const autoCard = $('pair-auto-card');
+  const autoDot = $('pair-auto-dot');
   const autoTitle = $('pair-auto-title');
   const autoMeta = $('pair-auto-meta');
   const autoErr = $('pair-auto-error');
+  const retryScanBtn = $('btn-retry-scan');
   const formErr = $('pair-form-error');
 
   if (formErr) formErr.hidden = true;
   if (isAuto && autoCard) {
     autoCard.hidden = false;
     autoErr.hidden = true;
+    if (retryScanBtn) retryScanBtn.hidden = true;
+    if (autoDot) autoDot.className = 'status-dot dot-live';
     autoTitle.textContent = `Pairing with ${payload.hostName || 'Antigravity Host'}…`;
     autoMeta.textContent = payload.fp ? `fp:${payload.fp}` : payload.baseUrl;
   }
@@ -4188,10 +4226,18 @@ async function completePairingFlow(payload, { isAuto = false } = {}) {
     startLiveSync();
     await syncAll();
   } catch (err) {
+    // Strip stale #pair= hash so reloading never loops on an expired/failed code
+    try {
+      if (window.location.hash && window.location.hash.includes('pair=')) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    } catch { /* ignore */ }
     if (isAuto && autoCard) {
+      if (autoDot) autoDot.className = 'status-dot dot-rose';
       autoTitle.textContent = 'Automatic pairing could not complete';
       autoErr.textContent = err.message || 'Pairing code expired or invalid.';
       autoErr.hidden = false;
+      if (retryScanBtn) retryScanBtn.hidden = false;
       if ($('input-bridge-url') && payload.baseUrl) $('input-bridge-url').value = payload.baseUrl;
       if ($('input-pair-code') && payload.code) $('input-pair-code').value = payload.code;
     } else if (formErr) {
@@ -4289,6 +4335,7 @@ function bindEvents() {
 
   // Camera QR scanner
   $('btn-open-scanner')?.addEventListener('click', startCameraScanner);
+  $('btn-retry-scan')?.addEventListener('click', startCameraScanner);
   $('btn-close-scanner')?.addEventListener('click', stopCameraScanner);
 
   // Sidebar open/close & swipe

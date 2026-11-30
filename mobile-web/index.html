@@ -51,13 +51,16 @@
 
         <div id="pair-auto-card" class="pair-auto-card" hidden>
           <div class="pair-auto-head">
-            <span class="status-dot dot-live"></span>
+            <span id="pair-auto-dot" class="status-dot dot-live"></span>
             <div class="pair-auto-copy">
               <div id="pair-auto-title" class="pair-auto-title">Pairing automatically…</div>
               <div id="pair-auto-meta" class="pair-auto-meta mono"></div>
             </div>
           </div>
           <div id="pair-auto-error" class="callout callout-error" hidden></div>
+          <button type="button" id="btn-retry-scan" class="btn btn-secondary btn-block btn-pill" hidden>
+            <span>Scan Another QR</span>
+          </button>
         </div>
 
         <div class="pair-card">
