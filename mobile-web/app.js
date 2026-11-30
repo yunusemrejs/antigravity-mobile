@@ -1634,8 +1634,30 @@ function connectSse() {
       renderDiagnostics();
     } else if (kind === 'session_update' || kind === 'sessions') {
       refreshSessionsOnly().catch(() => undefined);
-      if (state.activeView === 'chat' && state.openSessionId) {
-        loadSessionDetail(state.openSessionId, { silent: true }).catch(() => undefined);
+      if (state.activeView === 'chat' && state.openSessionId && state.openSessionId !== '__pending__') {
+        const watched = new Set([state.openSessionId]);
+        if (state.openSessionDetail?.activeConversationId) watched.add(state.openSessionDetail.activeConversationId);
+        if (state.activeContinuationId) watched.add(state.activeContinuationId);
+        if (Array.isArray(state.openSessionDetail?.continuations)) {
+          for (const c of state.openSessionDetail.continuations) {
+            const cid = typeof c === 'string' ? c : c?.id;
+            if (cid) watched.add(cid);
+          }
+        }
+        const targets = new Set();
+        for (const k of ['id', 'sessionId', 'parentSessionId', 'conversationId', 'activeConversationId']) {
+          if (payload?.[k]) targets.add(payload[k]);
+        }
+        if (payload?.session?.id) targets.add(payload.session.id);
+        if (Array.isArray(payload?.changedSessionIds)) {
+          for (const cid of payload.changedSessionIds) {
+            if (cid) targets.add(cid);
+          }
+        }
+        const matchesOpen = targets.size === 0 || [...targets].some((t) => watched.has(t));
+        if (matchesOpen && payload?.action !== 'deleted') {
+          scheduleSessionDetailRefresh(state.openSessionId);
+        }
       }
     } else if (kind === 'swarm_update' || kind === 'swarms') {
       refreshSwarmsOnly().catch(() => undefined);
@@ -1659,6 +1681,20 @@ function connectSse() {
           );
         }
         maybeShowWebNotification(alert);
+        if (
+          alert.conversationId &&
+          state.activeView === 'chat' &&
+          state.openSessionId &&
+          state.openSessionId !== '__pending__'
+        ) {
+          const matchesOpen =
+            alert.conversationId === state.openSessionId ||
+            alert.conversationId === state.openSessionDetail?.activeConversationId ||
+            alert.conversationId === state.activeContinuationId;
+          if (matchesOpen) {
+            scheduleSessionDetailRefresh(state.openSessionId);
+          }
+        }
       }
     } else if (kind === 'alert_resolved') {
       const resolved = normalizeAlert(payload);
@@ -1702,6 +1738,11 @@ function stopLiveSync() {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+  if (sessionRefreshTimer) {
+    clearTimeout(sessionRefreshTimer);
+    sessionRefreshTimer = null;
+  }
+  sessionRefreshPendingId = null;
   stopChatLivePoll();
 }
 
@@ -1715,16 +1756,44 @@ function startLiveSync() {
   }, 30000);
 }
 
+let sessionRefreshTimer = null;
+let sessionRefreshInFlight = false;
+let sessionRefreshPendingId = null;
+
+function scheduleSessionDetailRefresh(sessionId) {
+  if (!sessionId || sessionId === '__pending__') return;
+  sessionRefreshPendingId = sessionId;
+  if (sessionRefreshTimer) clearTimeout(sessionRefreshTimer);
+  sessionRefreshTimer = setTimeout(async () => {
+    sessionRefreshTimer = null;
+    if (sessionRefreshInFlight) return;
+    const targetId = sessionRefreshPendingId;
+    sessionRefreshPendingId = null;
+    if (!targetId || state.openSessionId !== targetId) return;
+    sessionRefreshInFlight = true;
+    try {
+      await loadSessionDetail(targetId, { silent: true, skipEtag: true });
+    } catch {
+      // non-fatal
+    } finally {
+      sessionRefreshInFlight = false;
+      if (sessionRefreshPendingId && sessionRefreshPendingId === state.openSessionId) {
+        scheduleSessionDetailRefresh(sessionRefreshPendingId);
+      }
+    }
+  }, 120);
+}
+
 function startChatLivePoll() {
   stopChatLivePoll();
-  state.awaitingReplyUntil = Date.now() + 60000;
+  state.awaitingReplyUntil = Date.now() + 180000;
   chatPollTimer = setInterval(() => {
-    if (!state.openSessionId || Date.now() > state.awaitingReplyUntil) {
+    if (!state.openSessionId || state.openSessionId === '__pending__' || Date.now() > state.awaitingReplyUntil) {
       stopChatLivePoll();
       return;
     }
     loadSessionDetail(state.openSessionId, { silent: true, skipEtag: true }).catch(() => undefined);
-  }, 2500);
+  }, 1500);
 }
 
 function stopChatLivePoll() {
@@ -1774,15 +1843,15 @@ function updateNotificationBanner() {
     return;
   }
   if (Notification.permission === 'granted') {
-    statusEl.textContent = 'Enabled for completions, questions & approvals.';
-    btn.textContent = 'Enabled';
-    btn.disabled = true;
+    statusEl.textContent = 'Enabled — real device notifications active.';
+    btn.textContent = 'Test';
+    btn.disabled = false;
   } else if (Notification.permission === 'denied') {
     statusEl.textContent = 'Blocked in browser site settings.';
     btn.textContent = 'Blocked';
     btn.disabled = true;
   } else {
-    statusEl.textContent = 'Notify on completions, questions & approvals.';
+    statusEl.textContent = 'Enable OS notifications for completions, questions & approvals.';
     btn.textContent = 'Enable';
     btn.disabled = false;
   }
@@ -1790,10 +1859,32 @@ function updateNotificationBanner() {
 
 async function requestNotificationOptIn() {
   if (!('Notification' in window)) return;
+  if (Notification.permission === 'granted') {
+    maybeShowWebNotification({
+      id: `agm_test_${Date.now()}`,
+      title: 'Antigravity Mobile',
+      body: 'Device notifications are active. Completions, questions, and approvals will pop up here.',
+      kind: 'completed',
+      severity: 'success',
+    });
+    showToast('Test device notification sent', 'success', 2000);
+    return;
+  }
   try {
     const result = await Notification.requestPermission();
     updateNotificationBanner();
-    showToast(result === 'granted' ? 'Push alerts enabled' : 'Permission not granted', result === 'granted' ? 'success' : 'info');
+    if (result === 'granted') {
+      maybeShowWebNotification({
+        id: `agm_enabled_${Date.now()}`,
+        title: 'Antigravity Mobile',
+        body: 'Device notifications enabled for completions, questions, and command approvals.',
+        kind: 'completed',
+        severity: 'success',
+      });
+      showToast('Device notifications enabled', 'success');
+    } else {
+      showToast('Notification permission not granted', 'info');
+    }
   } catch {
     showToast('Could not request notification permission', 'error');
   }
@@ -1845,17 +1936,14 @@ function closeWebNotification(alertId) {
 function maybeShowWebNotification(alert) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const pendingAction = isAlertPendingAction(alert);
-  if (!document.hidden && !pendingAction) return;
 
   const bodyLines = [];
   if (alert.body) bodyLines.push(alert.body);
   if (alert.commandPreview) bodyLines.push(`$ ${alert.commandPreview}`);
   if (alert.options?.length) bodyLines.push(`Options: ${alert.options.slice(0, 4).join(' · ')}`);
 
-  const baseOpts = {
+  const minimalOpts = {
     body: bodyLines.join('\n') || 'Tap to open Antigravity Mobile',
-    icon: './icons/icon-192.svg',
-    badge: './icons/icon-192.svg',
     tag: alert.id,
     renotify: true,
     requireInteraction: pendingAction,
@@ -1865,6 +1953,11 @@ function maybeShowWebNotification(alert) {
       conversationId: alert.conversationId || '',
       swarmId: alert.swarmId || '',
     },
+  };
+  const baseOpts = {
+    ...minimalOpts,
+    icon: './icons/icon-192.svg',
+    badge: './icons/icon-192.svg',
   };
 
   if (navigator.serviceWorker?.ready) {
@@ -1880,7 +1973,9 @@ function maybeShowWebNotification(alert) {
       swOpts.actions = [{ action: 'open', title: 'Open Chat' }];
     }
     navigator.serviceWorker.ready
-      .then((reg) => reg.showNotification(alert.title, swOpts))
+      .then((reg) =>
+        reg.showNotification(alert.title, swOpts).catch(() => reg.showNotification(alert.title, minimalOpts))
+      )
       .catch(() => {
         try { new Notification(alert.title, baseOpts); } catch { /* ignore */ }
       });
@@ -3247,7 +3342,13 @@ async function loadSessionDetail(sessionId, { silent = false, skipEtag = false }
 
     detail.events = events;
     detail.outbox = outbox;
+    detail.continuations = Array.isArray(raw?.continuations) ? raw.continuations : [];
+    detail.activeConversationId = raw?.activeConversationId || sessionId;
+    detail.activeStatus = raw?.activeStatus || detail.status;
     state.openSessionDetail = detail;
+    if ((detail.running || detail.activeStatus === 'running') && !chatPollTimer) {
+      startChatLivePoll();
+    }
     state.sessionPagination = {
       totalEvents,
       oldestIndex,

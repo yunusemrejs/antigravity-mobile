@@ -1,12 +1,17 @@
 package io.github.yunusemrejs.antigravitymobile
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -126,11 +131,34 @@ private fun AntigravityChatRootShell(
     viewModel: AntigravityViewModel,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    var askedNotifPermission by rememberSaveable { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.ensureBackgroundMonitorIfEnabled()
+        }
+    }
+
+    LaunchedEffect(uiState.isPaired) {
+        if (!uiState.isPaired) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !AntigravityMonitorService.hasNotificationPermission(context) &&
+            !askedNotifPermission
+        ) {
+            askedNotifPermission = true
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.ensureBackgroundMonitorIfEnabled()
+        }
+    }
 
     val hasRunningActivity = (uiState.overview?.counts?.sessionsRunning ?: 0) > 0 ||
         (uiState.overview?.counts?.swarmsActive ?: 0) > 0

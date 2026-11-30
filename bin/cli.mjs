@@ -49,7 +49,7 @@ const PLUGIN_ALLOWLIST = [
 
 function getPackageVersion() {
   const pkg = readJsonSafe(path.join(PKG_ROOT, "package.json"), {});
-  return pkg?.version || "1.0.1";
+  return pkg?.version || "1.0.2";
 }
 
 function getHarnesses(cwd) {
@@ -638,9 +638,8 @@ async function linkLsToRunningBridge({ port, dataDir } = {}) {
         lsAddress,
         csrfToken,
         lsVersion: process.env.ANTIGRAVITY_LS_VERSION || undefined,
-        projectId: process.env.ANTIGRAVITY_PROJECT_ID || undefined,
       }),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(6000),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {

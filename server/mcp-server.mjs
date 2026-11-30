@@ -760,7 +760,7 @@ async function handleRequest(msg) {
       result: {
         protocolVersion: params?.protocolVersion || "2025-03-26",
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: "antigravity-mobile", version: "1.0.1" },
+        serverInfo: { name: "antigravity-mobile", version: "1.0.2" },
       },
     });
   }

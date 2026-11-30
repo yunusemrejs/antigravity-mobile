@@ -4,6 +4,22 @@ All notable changes to **Antigravity Mobile** (`yunusemrejs/antigravity-mobile`)
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-11-30
+
+### Fixed
+- **Project-Less Mobile Chats No Longer Hijacked Into Unrelated Projects (`server/`, `bin/`, `android/`):**
+  - Removed the `defaultProjectId` fallback in `server/antigravity-client.mjs` (`createSession`), stopped `antigravity-mobile link-ls` (`bin/cli.mjs`) from forwarding `ANTIGRAVITY_PROJECT_ID`, and stopped `listProjects()` from stamping `process.env.ANTIGRAVITY_PROJECT_ID` onto `defaultWorkspace`. Starting a new mobile chat without selecting a project now cleanly omits `projectId` (opening as a standalone `outside-of-project` / `general` chat instead of inheriting whichever workspace ran `link-ls`).
+  - Marked Antigravity's `outside-of-project` sentinel as non-project in `isGenuineProjectId(...)` so standalone chats normalize cleanly to `projectId: null, projectName: "general"`.
+  - Fixed sticky `composerProject` state in `AntigravityViewModel.kt` (`openProject` / `closeProject`) so browsing and leaving a project no longer silently targets that project on new chats.
+- **Near-Instant PC-to-Mobile Reply Sync (`server/`, `android/`, `mobile-web/`):**
+  - Added a debounced (`150ms`) `fs.watch` on `~/.gemini/antigravity/brain` in `server/bridge-http.mjs` (active only while SSE clients are connected) that immediately invalidates cache and broadcasts `session_update` (`transcript_updated`) and `swarm_update` when Antigravity writes turn steps or replies on PC.
+  - Added immediate `session_update` emission from `notify()` (`hooks/stop.mjs`), halved `SSE_POLL_MS` from `3000ms` to `1500ms`, and extended change detection across the top 20 recent sessions (`changedSessionIds`) rather than only currently-running sessions.
+  - Fixed `AntigravityViewModel.kt` SSE handling (which previously ignored poll-driven `session_update` frames and mismatched `"prompt_sent"` vs `"prompted"`), added `120ms` coalesced silent session refreshes on `SessionUpdated` and `AlertReceived`, started `1500ms` active-turn safety polling on newly created and running sessions, and applied matching coalesced refresh + `agm-pwa-v14` updates in `mobile-web/app.js`.
+- **Real OS Device Notifications on Android 13+ & Background SSE Delivery (`android/`, `mobile-web/`):**
+  - Upgraded `MainActivity.kt` to automatically request `POST_NOTIFICATIONS` runtime permission on Android 13+ once paired and auto-start the foreground notification monitor (`backgroundMonitorActive` persisted and enabled by default).
+  - Upgraded `AntigravityMonitorService.kt` into a real `FOREGROUND_SERVICE_DATA_SYNC` background SSE listener (with `ConnectivityManager.NetworkCallback`, exponential backoff reconnect, `401` auto-stop, and 30s `alert.id` deduplication) so real Android heads-up notifications (`PRIORITY_HIGH` + sound + vibration + inline `Approve`/`Deny`/`Reply` actions) arrive even when the app is minimized or the screen is off.
+  - Added `Open Settings` fallback and 1-tap `Test Push` in `ControlScreen.kt`, and removed foreground OS notification suppression in `mobile-web/app.js` with progressive `ServiceWorkerRegistration.showNotification` fallback and 1-tap `Test` notification button.
+
 ## [1.0.1] - 2026-11-30
 
 ### Added & Improved

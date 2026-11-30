@@ -336,6 +336,7 @@ export function isGenuineProjectId(val) {
   const s = val.trim();
   if (!s || s.startsWith("/") || s.includes("/") || s.includes("\\")) return false;
   if (/^[a-zA-Z]:/.test(s)) return false;
+  if (/^outside-of-project$/i.test(s)) return false;
   return /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,127}$/.test(s);
 }
 
@@ -612,13 +613,12 @@ export function createAntigravityClient(options = {}) {
   let csrfToken =
     options.csrfToken !== undefined ? options.csrfToken : process.env.ANTIGRAVITY_CSRF_TOKEN || "";
   let lsVersion = options.lsVersion || process.env.ANTIGRAVITY_LS_VERSION || null;
-  let defaultProjectId =
-    options.projectId !== undefined ? options.projectId : process.env.ANTIGRAVITY_PROJECT_ID || "";
   const defaultWorkspace = options.workspacePath || process.cwd();
   const rpcTimeoutMs = Number(options.rpcTimeoutMs) || 6000;
 
   let projectsCache = { ts: 0, data: null };
   let lastLsReachable = null;
+  let lastListedSessions = [];
   const transcriptCache = new Map(); // `${convId}:${mtimeMs}:${size}:${includeEvents}` -> parsed summary
   const MAX_TRANSCRIPT_CACHE = 16;
 
@@ -632,7 +632,7 @@ export function createAntigravityClient(options = {}) {
    * never persisted to disk, never logged). Allows an Antigravity terminal (`antigravity-mobile link-ls`)
    * to bind live `ConversationService` RPCs onto an already-running MCP Side Pane bridge.
    */
-  function updateLsContext({ lsAddress, csrfToken: nextCsrf, lsVersion: nextVer, projectId } = {}) {
+  function updateLsContext({ lsAddress, csrfToken: nextCsrf, lsVersion: nextVer } = {}) {
     if (typeof lsAddress === "string" && lsAddress.trim()) {
       const parsed = parseLoopbackAddress(lsAddress.trim());
       if (!parsed) {
@@ -645,9 +645,6 @@ export function createAntigravityClient(options = {}) {
     }
     if (typeof nextVer === "string" && nextVer.trim()) {
       lsVersion = nextVer.trim();
-    }
-    if (typeof projectId === "string" && isGenuineProjectId(projectId.trim())) {
-      defaultProjectId = projectId.trim();
     }
     lastLsReachable = null;
     projectsCache = { ts: 0, data: null };
@@ -1144,8 +1141,13 @@ export function createAntigravityClient(options = {}) {
       );
     }
 
+    const sliced = sessions.slice(0, cappedLimit);
+    if (!projectFilter && !genuineProjectIdFilter && !q && (!status || status === "all")) {
+      lastListedSessions = sliced;
+    }
+
     return {
-      sessions: sessions.slice(0, cappedLimit),
+      sessions: sliced,
       total: sessions.length,
       source,
       lsConnected,
@@ -1274,15 +1276,29 @@ export function createAntigravityClient(options = {}) {
   }
 
   async function createSession({ title, prompt, model = "gemini-4-neon-high", effort = null, projectId, workspacePath, tags = [] } = {}) {
-    // NEVER send a filesystem path as projectId to ConversationService/CreateConversation!
+    // NEVER send a filesystem path as projectId to ConversationService/CreateConversation,
+    // and NEVER silently hijack project-less mobile chats into whichever workspace ran link-ls!
     let effectiveProjectId = null;
     let effectiveWorkspace = workspacePath ? String(workspacePath).trim() : null;
     if (projectId && String(projectId).trim()) {
       const candidate = String(projectId).trim();
       if (isGenuineProjectId(candidate)) {
         effectiveProjectId = candidate;
-      } else if (!effectiveWorkspace) {
+      } else if (!effectiveWorkspace && (candidate.startsWith("/") || /^[a-zA-Z]:/.test(candidate))) {
         effectiveWorkspace = candidate;
+      }
+    }
+
+    // If caller explicitly selected a workspace path without a projectId, resolve its
+    // genuine Antigravity projectId if known so the chat lands in the chosen project.
+    if (!effectiveProjectId && effectiveWorkspace) {
+      try {
+        const known = await resolveKnownWorkspaceDir(effectiveWorkspace);
+        if (known?.projectId && isGenuineProjectId(known.projectId)) {
+          effectiveProjectId = known.projectId.trim();
+        }
+      } catch {
+        // non-fatal; keep workspace tag & prompt hint
       }
     }
 
@@ -1294,10 +1310,6 @@ export function createAntigravityClient(options = {}) {
         ...(Array.isArray(tags) ? tags : []),
       ]),
     ];
-
-    if (!effectiveProjectId && !effectiveWorkspace && isGenuineProjectId(defaultProjectId)) {
-      effectiveProjectId = defaultProjectId;
-    }
 
     const resolvedModel = resolveModelWithEffort(model || "gemini-4-neon-high", effort);
     const body = {
@@ -1798,7 +1810,7 @@ export function createAntigravityClient(options = {}) {
     };
 
     if (defaultWorkspace) {
-      addWorkspace(defaultWorkspace, { projectId: process.env.ANTIGRAVITY_PROJECT_ID || null });
+      addWorkspace(defaultWorkspace, { projectId: null });
     }
 
     for (const s of allSessions) {
@@ -2475,8 +2487,10 @@ export function createAntigravityClient(options = {}) {
   }
 
   return {
+    brainDir,
     getLsConfigured: () => Boolean(getLsEndpoint()),
     getLastLsReachable: () => lastLsReachable,
+    getLastListedSessions: () => lastListedSessions,
     updateLsContext,
     probeLsHealth,
     callConversationRpc,

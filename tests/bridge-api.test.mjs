@@ -1007,6 +1007,105 @@ test("interactive notifications: live PreToolUse approval-wait, ask_question ans
       alertsAfterHooks.alerts.some((a) => a.kind === "completed" && a.body.includes("Completed all 12 tests cleanly")),
       "stop hook completion alert missing"
     );
+
+    // 7. Creating a session WITHOUT selecting a project must NOT inherit linked projectId
+    const createdBodies = [];
+    mockLs.removeAllListeners("request");
+    mockLs.on("request", (req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const parsed = body ? JSON.parse(body) : {};
+        res.setHeader("Content-Type", "application/json");
+        if (req.url.endsWith("/CreateConversation")) {
+          createdBodies.push(parsed);
+          res.end(JSON.stringify({
+            conversation: {
+              id: "conv-no-proj-1",
+              metadata: {
+                createTime: new Date().toISOString(),
+                projectId: parsed.projectId || "outside-of-project",
+                tags: parsed.tags || ["mobile"],
+              },
+              annotations: { title: parsed.title || "No Project Chat" },
+              state: { runState: "RUN_STATE_IDLE", updateTime: new Date().toISOString() },
+            },
+          }));
+          return;
+        }
+        res.end(JSON.stringify({ conversations: [] }));
+      });
+    });
+
+    const noProjRes = await fetch(`${bridge.localUrl}/api/v1/sessions`, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "General question with no project selected" }),
+    }).then((r) => r.json());
+    assert.equal(noProjRes.ok, true);
+    assert.equal(createdBodies.length, 1);
+    assert.equal(createdBodies[0].projectId, undefined, "Project-less chat must NOT inherit default/linked projectId");
+    assert.equal(noProjRes.session.projectId, null, "outside-of-project sentinel must normalize to projectId=null");
+    assert.equal(noProjRes.session.projectName, "general", "outside-of-project sentinel must normalize to projectName=general");
+
+    // 8. Real-time SSE push when PC writes to transcript.jsonl or internal notify fires
+    const liveSseAbort = new AbortController();
+    const liveSseRes = await fetch(`${bridge.localUrl}/api/v1/stream`, {
+      headers: { Authorization: `Bearer ${ex.token}` },
+      signal: liveSseAbort.signal,
+    });
+    assert.equal(liveSseRes.status, 200);
+    const liveReader = liveSseRes.body.getReader();
+    const liveDecoder = new TextDecoder();
+    let liveSseBuf = "";
+    let gotTranscriptPush = false;
+    let gotNotifySessionPush = false;
+
+    const liveReadLoop = (async () => {
+      try {
+        while (true) {
+          const { done, value } = await liveReader.read();
+          if (done) break;
+          liveSseBuf += liveDecoder.decode(value, { stream: true });
+          const frames = liveSseBuf.split("\n\n");
+          liveSseBuf = frames.pop() || "";
+          for (const frame of frames) {
+            if (frame.includes("event: session_update") && frame.includes("conv-live-watch")) {
+              if (frame.includes("transcript_updated")) gotTranscriptPush = true;
+              if (frame.includes('"action":"updated"')) gotNotifySessionPush = true;
+            }
+          }
+          if (gotTranscriptPush && gotNotifySessionPush) break;
+        }
+      } catch {
+        // aborted cleanly
+      }
+    })();
+
+    // Give fs.watch a brief moment to attach, then append a PC assistant reply to transcript.jsonl
+    await new Promise((r) => setTimeout(r, 150));
+    const liveLogDir = path.join(fakeHome, ".gemini", "antigravity", "brain", "conv-live-watch", ".system_generated", "logs");
+    fs.mkdirSync(liveLogDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(liveLogDir, "transcript.jsonl"),
+      JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", response: "Fast PC reply", status: "DONE" }) + "\n",
+      "utf8"
+    );
+    await fetch(`${bridge.localUrl}/api/v1/internal/notify`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        title: "Session Finished",
+        body: "Fast PC reply",
+        kind: "completed",
+        conversationId: "conv-live-watch",
+      }),
+    });
+
+    await Promise.race([liveReadLoop, new Promise((r) => setTimeout(r, 2000))]);
+    liveSseAbort.abort();
+    assert.equal(gotNotifySessionPush, true, "internal/notify must push immediate session_update SSE for conversationId");
+    assert.equal(gotTranscriptPush, true, "brain transcript.jsonl write must push debounced transcript_updated SSE");
   } finally {
     await bridge.close();
     await new Promise((r) => mockLs.close(r));

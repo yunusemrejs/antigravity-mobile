@@ -709,7 +709,11 @@ data class AlertRespondResponse(
 data class SessionUpdatePayload(
     val action: String? = null,
     val id: String? = null,
+    val sessionId: String? = null,
+    val parentSessionId: String? = null,
+    val conversationId: String? = null,
     val activeConversationId: String? = null,
+    val changedSessionIds: List<String>? = null,
     val session: Session? = null,
     val activeSessions: List<Session>? = null,
     val counts: OverviewCounts? = null,

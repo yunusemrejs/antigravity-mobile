@@ -55,8 +55,9 @@ const DEFAULT_MOBILE_WEB_DIR = path.resolve(__dirname, "../mobile-web");
 const DEFAULT_PORT = 18765;
 const MAX_BODY_BYTES = 128 * 1024;
 const SSE_HEARTBEAT_MS = 10_000;
-const SSE_POLL_MS = 3_000;
-const SERVICE_VERSION = "1.0.1";
+const SSE_POLL_MS = 1_500;
+const BRAIN_WATCH_DEBOUNCE_MS = 150;
+const SERVICE_VERSION = "1.0.2";
 export const PROMPT_RATE_LIMIT_MAX = 20;
 export const PROMPT_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 export const READ_CACHE_TTL_MS = 3_000;
@@ -271,9 +272,13 @@ export async function startBridgeServer(options = {}) {
   // Live session transition tracker (running -> idle/question/error) + 20s dedup window vs hook:stop
   const seenRunningSessions = new Map();
   const recentNotifyDedup = new Map();
+  const lastSessionStamps = new Map();
+  const brainDebounceTimers = new Map();
   let sseSeq = 0;
   let pollTimer = null;
+  let pollInFlight = false;
   let heartbeatTimer = null;
+  let brainWatcher = null;
   let lastOverviewSig = "";
   let lastSessionsSig = "";
   let lastSwarmsSig = "";
@@ -462,7 +467,8 @@ export async function startBridgeServer(options = {}) {
   }
 
   async function runSsePollTick() {
-    if (sseClients.size === 0) return;
+    if (sseClients.size === 0 || pollInFlight) return;
+    pollInFlight = true;
     try {
       const devices = listDevices(dataDir).filter((d) => !d.revoked);
       const alerts = getAlerts(dataDir, 30);
@@ -485,12 +491,38 @@ export async function startBridgeServer(options = {}) {
         broadcastSse("overview", overview);
       }
 
+      // Track changes across top 20 recent sessions (not just runningSessions!) so fast
+      // PC replies (<1.5s) and idle->replied updates trigger instant mobile refreshes.
+      const recentSessions = (client.getLastListedSessions?.() || []).slice(0, 20);
+      const changedSessionIds = [];
+      const hadBaseline = lastSessionStamps.size > 0;
+      const nextStamps = new Map();
+      for (const s of recentSessions) {
+        if (!s?.id) continue;
+        const stamp = `${s.status || ""}|${s.updatedAt || ""}|${s.userTurns ?? 0}|${s.lastMessage || ""}`;
+        nextStamps.set(s.id, stamp);
+        if (hadBaseline && lastSessionStamps.get(s.id) !== stamp) {
+          changedSessionIds.push(s.id);
+        }
+      }
+      lastSessionStamps.clear();
+      for (const [id, stamp] of nextStamps.entries()) {
+        lastSessionStamps.set(id, stamp);
+      }
+
       const sessSig = JSON.stringify(
         overview.activeSessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}`)
       );
-      if (sessSig !== lastSessionsSig) {
+      if (sessSig !== lastSessionsSig || changedSessionIds.length > 0) {
         lastSessionsSig = sessSig;
+        if (changedSessionIds.length > 0) {
+          invalidateReadCache();
+        }
         broadcastSse("session_update", {
+          action: "updated",
+          id: changedSessionIds[0] || null,
+          sessionId: changedSessionIds[0] || null,
+          changedSessionIds,
           activeSessions: overview.activeSessions,
           counts: overview.counts,
           updatedAt: overview.updatedAt,
@@ -530,6 +562,8 @@ export async function startBridgeServer(options = {}) {
       }
     } catch (err) {
       debugLog(dataDir, "sse", `Poll tick error: ${err.message}`);
+    } finally {
+      pollInFlight = false;
     }
   }
 
@@ -618,6 +652,79 @@ export async function startBridgeServer(options = {}) {
     });
   }
 
+  function scheduleBrainChangeBroadcast(kind, convId) {
+    if (!convId || sseClients.size === 0) return;
+    const key = `${kind}:${convId}`;
+    const existing = brainDebounceTimers.get(key);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      brainDebounceTimers.delete(key);
+      if (sseClients.size === 0) return;
+      invalidateReadCache();
+      const updatedAt = new Date().toISOString();
+      if (kind === "swarm") {
+        broadcastSse("swarm_update", {
+          action: "updated",
+          swarmId: convId,
+          updatedAt,
+        });
+      } else {
+        broadcastSse("session_update", {
+          action: "transcript_updated",
+          id: convId,
+          sessionId: convId,
+          changedSessionIds: [convId],
+          updatedAt,
+        });
+      }
+    }, BRAIN_WATCH_DEBOUNCE_MS);
+    timer.unref?.();
+    brainDebounceTimers.set(key, timer);
+  }
+
+  function startBrainWatcher() {
+    if (brainWatcher || !client.brainDir) return;
+    try {
+      if (!fs.existsSync(client.brainDir)) return;
+      brainWatcher = fs.watch(client.brainDir, { recursive: true }, (_eventType, filename) => {
+        if (!filename || sseClients.size === 0) return;
+        const norm = String(filename).replace(/\\/g, "/");
+        const transcriptMatch = /^([^/]+)\/\.system_generated\/logs\/transcript(?:_full)?\.jsonl$/i.exec(norm);
+        if (transcriptMatch) {
+          scheduleBrainChangeBroadcast("session", transcriptMatch[1]);
+          return;
+        }
+        const swarmMatch = /^([^/]+)\/\.system_generated\/swarm\/(?:messages|board)\.jsonl$/i.exec(norm)
+          || /^([^/]+)\/\.system_generated\/swarm\/plan\.json$/i.exec(norm);
+        if (swarmMatch) {
+          scheduleBrainChangeBroadcast("swarm", swarmMatch[1]);
+        }
+      });
+      brainWatcher.on("error", () => {
+        stopBrainWatcher();
+      });
+      brainWatcher.unref?.();
+    } catch {
+      // Platforms without recursive fs.watch cleanly fall back to 1.5s SSE poll ticks.
+      brainWatcher = null;
+    }
+  }
+
+  function stopBrainWatcher() {
+    if (brainWatcher) {
+      try {
+        brainWatcher.close();
+      } catch {
+        // ignore
+      }
+      brainWatcher = null;
+    }
+    for (const timer of brainDebounceTimers.values()) {
+      clearTimeout(timer);
+    }
+    brainDebounceTimers.clear();
+  }
+
   function startSseBackgroundLoops() {
     if (!heartbeatTimer) {
       heartbeatTimer = setInterval(() => {
@@ -638,6 +745,7 @@ export async function startBridgeServer(options = {}) {
       pollTimer = setInterval(runSsePollTick, SSE_POLL_MS);
       pollTimer.unref?.();
     }
+    startBrainWatcher();
   }
 
   function stopSseBackgroundLoops() {
@@ -649,6 +757,7 @@ export async function startBridgeServer(options = {}) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
+    stopBrainWatcher();
   }
 
   function notify(alertPayload) {
@@ -658,6 +767,15 @@ export async function startBridgeServer(options = {}) {
     }
     invalidateReadCache();
     broadcastSse("alert", record);
+    if (record.conversationId) {
+      broadcastSse("session_update", {
+        action: "updated",
+        id: record.conversationId,
+        sessionId: record.conversationId,
+        changedSessionIds: [record.conversationId],
+        updatedAt: record.createdAt || new Date().toISOString(),
+      });
+    }
     return record;
   }
 
@@ -1014,18 +1132,18 @@ export async function startBridgeServer(options = {}) {
       }
       const probe = await client.probeLsHealth();
       invalidateReadCache();
-      try {
+      if (sseClients.size > 0) {
         const devices = listDevices(dataDir).filter((d) => !d.revoked);
         const alerts = getAlerts(dataDir, 30);
-        const overview = await client.getOverview({
-          hostName,
-          devicesCount: devices.length,
-          alertsCount: alerts.length,
-          uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
-        });
-        broadcastSse("overview", overview);
-      } catch {
-        // non-fatal
+        client
+          .getOverview({
+            hostName,
+            devicesCount: devices.length,
+            alertsCount: alerts.length,
+            uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
+          })
+          .then((overview) => broadcastSse("overview", overview))
+          .catch(() => undefined);
       }
       debugLog(dataDir, "ls", `Linked Antigravity LS context in memory (lsConnected=${probe.lsConnected})`);
       return sendJson(req, res, 200, {

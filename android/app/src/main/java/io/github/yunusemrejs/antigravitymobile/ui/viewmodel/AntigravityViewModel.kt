@@ -91,7 +91,7 @@ data class AntigravityUiState(
     // Theme & Monitor settings
     val darkTheme: Boolean = true,
     val dynamicColor: Boolean = false,
-    val backgroundMonitorActive: Boolean = false,
+    val backgroundMonitorActive: Boolean = true,
 
     // Overview
     val overview: Overview? = null,
@@ -191,14 +191,21 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     private val tokenStore = SecureTokenStore(application)
     private val warmCache = WarmStartCache(application)
     private val api = BridgeApiClient()
+    private val prefs = application.getSharedPreferences("agm_prefs", Context.MODE_PRIVATE)
 
-    private val _uiState = MutableStateFlow(AntigravityUiState())
+    private val _uiState = MutableStateFlow(
+        AntigravityUiState(
+            backgroundMonitorActive = prefs.getBoolean("background_monitor_enabled", true),
+        )
+    )
     val uiState: StateFlow<AntigravityUiState> = _uiState.asStateFlow()
 
     private var activeEventSource: EventSource? = null
     private var reconnectJob: Job? = null
     private var pairingJob: Job? = null
     private var continuationPollJob: Job? = null
+    private var silentSessionRefreshJob: Job? = null
+    private var silentSessionsListJob: Job? = null
     private var reconnectAttempt: Int = 0
     @Volatile
     private var lastSseActivityMs: Long = 0L
@@ -393,9 +400,20 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(dynamicColor = !it.dynamicColor) }
     }
 
+    fun ensureBackgroundMonitorIfEnabled() {
+        val creds = _uiState.value.credentials ?: return
+        if (!_uiState.value.backgroundMonitorActive) return
+        val app = getApplication<Application>()
+        if (!AntigravityMonitorService.hasNotificationPermission(app)) return
+        if (!AntigravityMonitorService.isRunning) {
+            AntigravityMonitorService.startMonitor(app, creds.hostName)
+        }
+    }
+
     fun toggleBackgroundMonitor() {
         val creds = _uiState.value.credentials ?: return
         val next = !_uiState.value.backgroundMonitorActive
+        prefs.edit().putBoolean("background_monitor_enabled", next).apply()
         if (next) {
             AntigravityMonitorService.startMonitor(getApplication(), creds.hostName)
         } else {
@@ -653,6 +671,8 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     fun startNewChat(project: ProjectInfo? = null) {
         continuationPollJob?.cancel()
         continuationPollJob = null
+        silentSessionRefreshJob?.cancel()
+        silentSessionRefreshJob = null
         _uiState.update { current ->
             current.copy(
                 activeSurface = AppSurface.CHAT,
@@ -700,7 +720,6 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 activeSurface = AppSurface.PROJECT_WORKSPACE,
                 selectedProject = project,
-                composerProject = project,
                 projectSessions = localMatches,
                 isLoadingProjectSessions = true,
                 selectedSessionId = null,
@@ -743,6 +762,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 activeSurface = AppSurface.CHAT,
                 selectedProject = null,
+                composerProject = null,
                 projectSessions = emptyList(),
                 isLoadingProjectSessions = false,
             )
@@ -773,6 +793,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         val switchingSession = _uiState.value.selectedSessionId != sessionId
         if (switchingSession) {
             continuationPollJob?.cancel()
+            silentSessionRefreshJob?.cancel()
         }
         _uiState.update { current ->
             val resolvedReturnProject = when {
@@ -835,6 +856,10 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                             isLoadingSessionDetail = false,
                         )
                     }
+                    val isRunning = detail.activeStatus == "running" || detail.session.status == "running"
+                    if (isRunning && continuationPollJob?.isActive != true) {
+                        startSessionContinuationPoll(sessionId, baselineAssistantCount = -1)
+                    }
                 }
                 .onFailure { err ->
                     if (err is UnauthorizedBridgeException) {
@@ -895,6 +920,8 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     fun closeSessionDetail() {
         continuationPollJob?.cancel()
         continuationPollJob = null
+        silentSessionRefreshJob?.cancel()
+        silentSessionRefreshJob = null
         _uiState.update { current ->
             val returnProj = current.sessionReturnProject
             current.copy(
@@ -969,6 +996,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 if (created != null) {
                     onCreated(created)
+                    startSessionContinuationPoll(created.id, baselineAssistantCount = 0)
                 }
             }.onFailure { err ->
                 handleApiFailure(err, "Could not start session")
@@ -1055,30 +1083,74 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     private fun startSessionContinuationPoll(sessionId: String, baselineAssistantCount: Int) {
         continuationPollJob?.cancel()
         continuationPollJob = viewModelScope.launch {
-            repeat(12) {
-                delay(2000L)
+            repeat(90) {
+                delay(1500L)
                 if (_uiState.value.selectedSessionId != sessionId) return@launch
                 val creds = _uiState.value.credentials ?: return@launch
-                val detail = api.getSessionDetail(creds, sessionId, maxEvents = 200).getOrNull()
+                val detail = api.getSessionDetail(creds, sessionId, maxEvents = 40).getOrNull()
                     ?: return@repeat
                 val assistantCount = detail.events.count { !it.role.equals("user", ignoreCase = true) }
                 _uiState.update { current ->
                     if (current.selectedSessionId != sessionId) return@update current
+                    val prev = current.selectedSessionDetail
+                    val mergedDetail = if (
+                        prev != null &&
+                        prev.session.id == sessionId &&
+                        prev.events.isNotEmpty() &&
+                        prev.oldestIndex < detail.oldestIndex
+                    ) {
+                        val freshKeys = detail.events.mapTo(HashSet()) { eventStableKey(it) }
+                        val prefixLimit = (detail.oldestIndex - prev.oldestIndex).coerceIn(0, prev.events.size)
+                        val preservedPrefix = prev.events
+                            .take(prefixLimit)
+                            .filterNot { freshKeys.contains(eventStableKey(it)) }
+                        detail.copy(
+                            events = preservedPrefix + detail.events,
+                            oldestIndex = prev.oldestIndex,
+                            hasMore = prev.hasMore,
+                        )
+                    } else {
+                        detail
+                    }
                     val mirroredTexts = buildSet {
-                        detail.events.filter { it.role.equals("user", ignoreCase = true) }
+                        mergedDetail.events.filter { it.role.equals("user", ignoreCase = true) }
                             .forEach { add(it.text.trim()) }
-                        detail.outbox.forEach { add(it.text.trim()) }
+                        mergedDetail.outbox.forEach { add(it.text.trim()) }
                     }
                     current.copy(
-                        selectedSessionDetail = detail,
+                        selectedSessionDetail = mergedDetail,
                         optimisticMessages = current.optimisticMessages.filterNot { mirroredTexts.contains(it.text.trim()) },
                     )
                 }
                 val stillRunning = detail.activeStatus == "running" || detail.session.status == "running"
-                if (assistantCount > baselineAssistantCount && !stillRunning) {
+                if (!stillRunning && (baselineAssistantCount < 0 || assistantCount > baselineAssistantCount)) {
                     return@launch
                 }
             }
+        }
+    }
+
+    private fun scheduleSilentSessionRefresh(sessionId: String) {
+        silentSessionRefreshJob?.cancel()
+        silentSessionRefreshJob = viewModelScope.launch {
+            delay(120L)
+            if (_uiState.value.selectedSessionId == sessionId) {
+                openSession(sessionId, silent = true)
+            }
+        }
+    }
+
+    private fun scheduleSilentSessionsListRefresh() {
+        val creds = _uiState.value.credentials ?: return
+        silentSessionsListJob?.cancel()
+        silentSessionsListJob = viewModelScope.launch {
+            delay(400L)
+            api.listSessions(creds, limit = 100, includeArchived = true)
+                .onSuccess { res ->
+                    _uiState.update { current ->
+                        current.copy(sessions = res.sessions)
+                    }
+                }
         }
     }
 
@@ -1272,6 +1344,7 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
 
     fun onAppForegrounded() {
         val creds = _uiState.value.credentials ?: return
+        ensureBackgroundMonitorIfEnabled()
         val isStale = lastSseActivityMs == 0L || System.currentTimeMillis() - lastSseActivityMs > 25_000L
         if (_uiState.value.streamState != StreamConnectionState.CONNECTED || isStale) {
             reconnectAttempt = 0
@@ -1385,8 +1458,29 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                     current.copy(sessions = updatedList, overview = nextOverview)
                 }
                 val openId = _uiState.value.selectedSessionId
-                if (openId != null && (payload.session?.id == openId || payload.action == "updated" || payload.action == "prompted")) {
-                    openSession(openId, silent = true)
+                if (openId != null) {
+                    val detail = _uiState.value.selectedSessionDetail
+                    val watchedIds = buildSet {
+                        add(openId)
+                        detail?.activeConversationId?.takeIf { it.isNotBlank() }?.let(::add)
+                        detail?.continuations?.forEach { c -> if (c.id.isNotBlank()) add(c.id) }
+                    }
+                    val targetIds = buildSet {
+                        payload.id?.takeIf { it.isNotBlank() }?.let(::add)
+                        payload.sessionId?.takeIf { it.isNotBlank() }?.let(::add)
+                        payload.parentSessionId?.takeIf { it.isNotBlank() }?.let(::add)
+                        payload.conversationId?.takeIf { it.isNotBlank() }?.let(::add)
+                        payload.activeConversationId?.takeIf { it.isNotBlank() }?.let(::add)
+                        payload.session?.id?.takeIf { it.isNotBlank() }?.let(::add)
+                        payload.changedSessionIds?.forEach { cid -> if (cid.isNotBlank()) add(cid) }
+                    }
+                    val isBroadcastUpdate = targetIds.isEmpty() && payload.action != "deleted"
+                    if (targetIds.any { it in watchedIds } || isBroadcastUpdate) {
+                        scheduleSilentSessionRefresh(openId)
+                    }
+                }
+                if (payload.action == "updated" || payload.action == "transcript_updated" || payload.action == "created" || payload.action == "prompt_sent") {
+                    scheduleSilentSessionsListRefresh()
                 }
             }
             is SseEvent.SwarmUpdated -> {
@@ -1415,6 +1509,17 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
                     context = getApplication(),
                     alert = alert,
                 )
+                val openId = _uiState.value.selectedSessionId
+                val alertConvId = alert.conversationId?.takeIf { it.isNotBlank() }
+                if (openId != null && alertConvId != null) {
+                    val detail = _uiState.value.selectedSessionDetail
+                    val matchesOpen = alertConvId == openId ||
+                        alertConvId == detail?.activeConversationId ||
+                        detail?.continuations?.any { it.id == alertConvId } == true
+                    if (matchesOpen) {
+                        scheduleSilentSessionRefresh(openId)
+                    }
+                }
             }
             is SseEvent.AlertResolved -> {
                 val resolved = event.alert

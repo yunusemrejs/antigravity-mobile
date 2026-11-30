@@ -10,8 +10,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -19,30 +24,82 @@ import androidx.core.content.ContextCompat
 import io.github.yunusemrejs.antigravitymobile.MainActivity
 import io.github.yunusemrejs.antigravitymobile.R
 import io.github.yunusemrejs.antigravitymobile.data.AlertItem
+import io.github.yunusemrejs.antigravitymobile.data.BridgeApiClient
+import io.github.yunusemrejs.antigravitymobile.data.SecureTokenStore
+import io.github.yunusemrejs.antigravitymobile.data.SseEvent
+import io.github.yunusemrejs.antigravitymobile.data.StoredCredentials
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import okhttp3.sse.EventSource
 
 /**
- * Foreground & interactive notification helper for Antigravity Mobile.
+ * Foreground & interactive OS notification service for Antigravity Mobile.
+ *
+ * Keeps a lightweight background SSE stream open while the app is minimized or the
+ * screen is locked so real Android heads-up notifications arrive immediately.
  *
  * Manages three dedicated Android notification channels:
  * 1. `agm_action_required` — Heads-up double-pulse vibration for model questions & command approvals
  *    with 1-tap Approve/Deny/Option actions and Android inline Direct Reply (`RemoteInput`).
- * 2. `agm_alerts` — High-priority notifications for session completions, errors, and swarm alerts
+ * 2. `agm_alerts` — High-priority heads-up notifications for session completions, errors, and swarm alerts
  *    with inline quick follow-up reply.
  * 3. `agm_monitor` — Silent ongoing foreground channel while monitoring the live SSE bridge.
  */
 class AntigravityMonitorService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val api by lazy { BridgeApiClient() }
+    private val tokenStore by lazy { SecureTokenStore(applicationContext) }
+
+    private var activeEventSource: EventSource? = null
+    private var reconnectJob: Job? = null
+    private var reconnectAttempt: Int = 0
+    @Volatile
+    private var lastActivityMs: Long = 0L
+    @Volatile
+    private var currentHostName: String = "Antigravity Host"
+    private var networkCallbackRegistered: Boolean = false
+
+    private val connectivityManager: ConnectivityManager? by lazy {
+        getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            serviceScope.launch {
+                val creds = tokenStore.load() ?: return@launch
+                val stale = lastActivityMs == 0L || System.currentTimeMillis() - lastActivityMs > 15_000L
+                if (activeEventSource == null || stale) {
+                    reconnectAttempt = 0
+                    connectBackgroundStream(creds)
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannels(this)
+        runCatching {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                isRunning = false
+                disconnectBackgroundStream()
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -55,21 +112,132 @@ class AntigravityMonitorService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                val hostName = intent?.getStringExtra(EXTRA_HOST_NAME).orEmpty().ifBlank { "Antigravity Host" }
+                val creds = tokenStore.load()
+                if (creds == null) {
+                    isRunning = false
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                currentHostName = intent?.getStringExtra(EXTRA_HOST_NAME).orEmpty()
+                    .ifBlank { creds.hostName.ifBlank { "Antigravity Host" } }
                 val statusText = intent?.getStringExtra(EXTRA_STATUS_TEXT).orEmpty()
-                    .ifBlank { "Live SSE stream connected to $hostName" }
-                val notification = buildOngoingNotification(this, hostName, statusText)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        ONGOING_NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-                    )
-                } else {
-                    startForeground(ONGOING_NOTIFICATION_ID, notification)
+                    .ifBlank { "Listening for live alerts from $currentHostName" }
+                val notification = buildOngoingNotification(this, currentHostName, statusText)
+                val startedFg = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(
+                            ONGOING_NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                        )
+                    } else {
+                        startForeground(ONGOING_NOTIFICATION_ID, notification)
+                    }
+                }.isSuccess
+
+                if (!startedFg) {
+                    isRunning = false
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                isRunning = true
+                if (activeEventSource == null) {
+                    reconnectAttempt = 0
+                    connectBackgroundStream(creds)
                 }
                 return START_STICKY
             }
+        }
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        disconnectBackgroundStream()
+        if (networkCallbackRegistered) {
+            runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+            networkCallbackRegistered = false
+        }
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun connectBackgroundStream(creds: StoredCredentials) {
+        disconnectBackgroundStream()
+        activeEventSource = api.openEventStream(
+            credentials = creds,
+            onOpen = {
+                reconnectAttempt = 0
+                lastActivityMs = System.currentTimeMillis()
+                updateOngoingStatus("Live notifications active · $currentHostName")
+            },
+            onEvent = { event ->
+                lastActivityMs = System.currentTimeMillis()
+                when (event) {
+                    is SseEvent.AlertReceived -> {
+                        postAlertNotification(applicationContext, event.alert)
+                    }
+                    is SseEvent.AlertResolved -> {
+                        cancelAlertNotification(applicationContext, event.alert.id)
+                    }
+                    is SseEvent.OverviewUpdated -> {
+                        val running = event.overview.counts.sessionsRunning
+                        val swarms = event.overview.counts.swarmsActive
+                        val summary = when {
+                            running > 0 && swarms > 0 -> "$running session(s) · $swarms swarm(s) running"
+                            running > 0 -> "$running session(s) running on $currentHostName"
+                            swarms > 0 -> "$swarms swarm(s) active on $currentHostName"
+                            else -> "Live notifications active · $currentHostName"
+                        }
+                        updateOngoingStatus(summary)
+                    }
+                    else -> Unit
+                }
+            },
+            onFailure = { _, statusCode ->
+                if (statusCode == 401) {
+                    isRunning = false
+                    disconnectBackgroundStream()
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    stopSelf()
+                } else {
+                    scheduleBackgroundReconnect(creds)
+                }
+            },
+            onClosed = {
+                scheduleBackgroundReconnect(creds)
+            },
+        )
+    }
+
+    private fun scheduleBackgroundReconnect(creds: StoredCredentials) {
+        if (!isRunning) return
+        activeEventSource?.cancel()
+        activeEventSource = null
+        reconnectJob?.cancel()
+        val delayMs = (1500L * (1L shl reconnectAttempt.coerceAtMost(4))).coerceAtMost(20_000L)
+        reconnectAttempt += 1
+        reconnectJob = serviceScope.launch {
+            delay(delayMs)
+            val latest = tokenStore.load()
+            if (isRunning && latest != null && latest.deviceId == creds.deviceId) {
+                connectBackgroundStream(latest)
+            }
+        }
+    }
+
+    private fun disconnectBackgroundStream() {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        activeEventSource?.cancel()
+        activeEventSource = null
+    }
+
+    private fun updateOngoingStatus(statusText: String) {
+        if (!isRunning || !hasNotificationPermission(this)) return
+        val notification = buildOngoingNotification(this, currentHostName, statusText)
+        runCatching {
+            NotificationManagerCompat.from(this).notify(ONGOING_NOTIFICATION_ID, notification)
         }
     }
 
@@ -94,6 +262,13 @@ class AntigravityMonitorService : Service() {
         private const val COLOR_EMERALD = 0xFF10A37F.toInt()
         private const val COLOR_AMBER = 0xFFF59E0B.toInt()
         private const val COLOR_ROSE = 0xFFEF4444.toInt()
+        private const val DEDUP_WINDOW_MS = 30_000L
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        private val recentPostedAlerts = ConcurrentHashMap<String, Long>()
 
         fun notificationIdFor(alertId: String): Int {
             val seed = alertId.ifBlank { "agm_alert" }
@@ -103,6 +278,11 @@ class AntigravityMonitorService : Service() {
         fun ensureChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
 
             val actionChannel = NotificationChannel(
                 CHANNEL_ACTION_REQUIRED,
@@ -110,6 +290,7 @@ class AntigravityMonitorService : Service() {
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = context.getString(R.string.notification_channel_action_desc)
+                setSound(defaultSound, audioAttrs)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 180L, 90L, 220L)
                 enableLights(true)
@@ -123,6 +304,7 @@ class AntigravityMonitorService : Service() {
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = context.getString(R.string.notification_channel_alerts_desc)
+                setSound(defaultSound, audioAttrs)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 140L)
                 enableLights(true)
@@ -145,11 +327,30 @@ class AntigravityMonitorService : Service() {
         }
 
         fun hasNotificationPermission(context: Context): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-            return ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
+            val runtimeGranted = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                true
+            } else {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+            return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+
+        fun openNotificationSettings(context: Context) {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = android.net.Uri.fromParts("package", context.packageName, null)
+                }
+            }.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
         }
 
         fun startMonitor(context: Context, hostName: String, statusText: String? = null) {
@@ -161,21 +362,43 @@ class AntigravityMonitorService : Service() {
                     putExtra(EXTRA_STATUS_TEXT, statusText)
                 }
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }
         }
 
         fun stopMonitor(context: Context) {
+            isRunning = false
             val intent = Intent(context, AntigravityMonitorService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun cancelAlertNotification(context: Context, alertId: String) {
             if (alertId.isBlank()) return
+            recentPostedAlerts.remove(alertId)
             runCatching {
                 NotificationManagerCompat.from(context).cancel(notificationIdFor(alertId))
             }
+        }
+
+        fun postTestNotification(context: Context): Boolean {
+            ensureChannels(context)
+            if (!hasNotificationPermission(context)) return false
+            val testId = "agm_test_${System.currentTimeMillis()}"
+            postAlertNotification(
+                context = context,
+                alert = AlertItem(
+                    id = testId,
+                    title = "Antigravity Mobile",
+                    body = "Device notifications are active. Completions, questions, and command approvals will pop up here.",
+                    severity = "success",
+                    kind = "completed",
+                    projectName = "Device Push Test",
+                ),
+            )
+            return true
         }
 
         fun postResolutionFeedback(
@@ -244,6 +467,17 @@ class AntigravityMonitorService : Service() {
             if (!hasNotificationPermission(context)) return
 
             val alertId = alert.id.ifBlank { alert.conversationId ?: alert.title }
+            val now = System.currentTimeMillis()
+            if (recentPostedAlerts.size > 64) {
+                recentPostedAlerts.entries.removeIf { now - it.value > DEDUP_WINDOW_MS }
+            }
+            val dedupKey = "$alertId:${alert.status}"
+            val prevPosted = recentPostedAlerts.putIfAbsent(dedupKey, now)
+            if (prevPosted != null && now - prevPosted < DEDUP_WINDOW_MS) {
+                return
+            }
+            recentPostedAlerts[dedupKey] = now
+
             val notifId = notificationIdFor(alertId)
             val kind = alert.kind.lowercase()
             val severity = alert.severity.lowercase()
@@ -308,17 +542,13 @@ class AntigravityMonitorService : Service() {
                         ),
                 )
                 .setColor(accentColor)
-                .setPriority(
-                    if (isActionNeeded || kind == "error" || severity == "error" || severity == "critical") {
-                        NotificationCompat.PRIORITY_HIGH
-                    } else {
-                        NotificationCompat.PRIORITY_DEFAULT
-                    },
-                )
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
                 .setCategory(
                     if (isActionNeeded) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_STATUS,
                 )
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOnlyAlertOnce(false)
                 .setAutoCancel(true)
                 .setContentIntent(openPendingIntent)
 
@@ -429,7 +659,7 @@ class AntigravityMonitorService : Service() {
                 .setOngoing(true)
                 .setSilent(true)
                 .setContentIntent(pendingIntent)
-                .addAction(0, "Disconnect Monitor", stopPendingIntent)
+                .addAction(0, "Stop Monitor", stopPendingIntent)
                 .build()
         }
     }

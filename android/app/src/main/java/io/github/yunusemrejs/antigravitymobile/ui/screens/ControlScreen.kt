@@ -121,13 +121,18 @@ fun ControlScreen(
     var notifPermissionGranted by remember {
         mutableStateOf(AntigravityMonitorService.hasNotificationPermission(context))
     }
+    var askedNotifOnce by remember { mutableStateOf(false) }
     var pendingRevokeDevice by remember { mutableStateOf<PairedDevice?>(null) }
     var showUnpairConfirm by remember { mutableStateOf(false) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        notifPermissionGranted = granted
+        askedNotifOnce = true
+        notifPermissionGranted = granted && AntigravityMonitorService.hasNotificationPermission(context)
+        if (notifPermissionGranted) {
+            AntigravityMonitorService.postTestNotification(context)
+        }
     }
 
     val activeDevices = remember(devices) { devices.filter { !it.revoked } }
@@ -470,21 +475,36 @@ fun ControlScreen(
             item(key = "alerts_section") {
                 SettingsGroupSection(
                     title = "RECENT ALERTS (${alerts.size})",
-                    trailingAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifPermissionGranted) {
-                        {
+                    trailingAction = {
+                        if (!notifPermissionGranted) {
                             TextButton(
-                                onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotifOnce) {
+                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        AntigravityMonitorService.openNotificationSettings(context)
+                                    }
+                                },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             ) {
                                 Text(
-                                    text = "Enable Push",
+                                    text = if (askedNotifOnce) "Open Settings" else "Enable Push",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = statusColors.error,
+                                )
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { AntigravityMonitorService.postTestNotification(context) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = "Test Push",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = statusColors.running,
                                 )
                             }
                         }
-                    } else {
-                        null
                     },
                 ) {
                     if (alerts.isEmpty()) {
@@ -547,8 +567,8 @@ fun ControlScreen(
                         modifier = Modifier.padding(start = 16.dp),
                     )
                     SettingToggleRow(
-                        title = "Foreground Live Monitor",
-                        subtitle = "Keep an ongoing status notification for active swarms",
+                        title = "Background Device Notifications",
+                        subtitle = "Keep live connection active for real Android alerts even when minimized",
                         checked = backgroundMonitorActive,
                         onCheckedChange = { onToggleBackgroundMonitor() },
                     )
