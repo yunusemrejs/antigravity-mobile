@@ -64,7 +64,33 @@ interface HubSnapshot {
   notice?: string | null;
 }
 
-const app = new App({ name: "Antigravity Mobile Control", version: "1.0.0" }, {});
+const app = new App({ name: "Antigravity Mobile", version: "1.0.1" }, {});
+
+const BRAND_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="34" height="34" fill="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="hb-bg" x1="16" y1="10" x2="112" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222228"/>
+      <stop offset="52%" stop-color="#131317"/>
+      <stop offset="100%" stop-color="#09090C"/>
+    </linearGradient>
+    <radialGradient id="hb-glow" cx="60" cy="80" r="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hb-rim" x1="14" y1="10" x2="114" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.38"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#hb-bg)"/>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#hb-glow)"/>
+  <rect x="5" y="5" width="118" height="118" rx="29" stroke="url(#hb-rim)" stroke-width="2"/>
+  <path d="M57.5 32.8C58.6 30.4 61.4 30.4 62.5 32.8L89.6 90.4C90.7 92.8 89 95.5 86.3 95.5H77.4C75.9 95.5 74.6 94.6 74 93.2L60 62.6L46 93.2C45.4 94.6 44.1 95.5 42.6 95.5H33.7C31 95.5 29.3 92.8 30.4 90.4L57.5 32.8Z" fill="#FAFAFC"/>
+  <circle cx="60" cy="83.5" r="10.8" fill="#10B981" fill-opacity="0.22"/>
+  <circle cx="60" cy="83.5" r="6.5" fill="#34D399"/>
+  <path d="M76 34.5A12.5 12.5 0 0 1 87.2 45.7" stroke="#34D399" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M79.6 25.8A21.5 21.5 0 0 1 96.2 42.4" stroke="#10B981" stroke-opacity="0.58" stroke-width="3.8" stroke-linecap="round"/>
+</svg>`;
 
 let state: HubSnapshot | null = null;
 let busy = false;
@@ -236,9 +262,9 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">AM</div>
+        <div class="brand-icon" aria-hidden="true">${BRAND_LOGO_SVG}</div>
         <div>
-          <h1 class="brand-title">Antigravity Mobile Control</h1>
+          <h1 class="brand-title">Antigravity Mobile</h1>
           <div class="brand-sub">${esc(antigravity.hostName)} · ${esc(bridge.activeUrl || bridge.localUrl)}</div>
         </div>
       </div>
@@ -538,7 +564,7 @@ root.addEventListener("click", async (ev) => {
 // Register ALL lifecycle handlers BEFORE app.connect() per SEP-1865 / Antigravity MCP App spec
 app.ontoolinput = () => {
   if (!state) {
-    root.innerHTML = `<div class="empty">Initializing Antigravity Mobile Control...</div>`;
+    root.innerHTML = `<div class="empty">Initializing Antigravity Mobile...</div>`;
   }
 };
 
@@ -577,7 +603,7 @@ async function init() {
       await callServer("agm_app_snapshot", { ensureRunning: true, ensureQr: true });
     }
   } catch (err) {
-    root.innerHTML = `<div class="empty">Antigravity Mobile Control standalone preview (no MCP host connected).<br/><code>${esc(err)}</code></div>`;
+    root.innerHTML = `<div class="empty">Antigravity Mobile standalone preview (no MCP host connected).<br/><code>${esc(err)}</code></div>`;
   }
 }
 

@@ -16,7 +16,7 @@ No APK sideloading, Play Store account, or Android Studio required.
 ### 1. Generate a QR Code on Your Workstation
 
 Either:
-- Open the **Mobile Control** panel in Antigravity IDE (`agm_open_mobile_hub`), **or**
+- Open the **Antigravity Mobile** panel in Antigravity IDE (`agm_open_mobile_hub`), **or**
 - Run in your terminal:
   ```bash
   # Opt-in same Wi-Fi LAN network
@@ -102,7 +102,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### 3. Pair the Native App
 
-- **In-app CameraX + ZXing QR Scanner:** Launch **Antigravity Mobile**, grant `CAMERA` permission, and point at the QR code in Antigravity's Side Pane (`Mobile Control`) or terminal (`npx antigravity-mobile pair`).
+- **In-app CameraX + ZXing QR Scanner:** Launch **Antigravity Mobile**, grant `CAMERA` permission, and point at the QR code in Antigravity's Side Pane (**Antigravity Mobile**) or terminal (`npx antigravity-mobile pair`).
 - **System Deep Link:** Scanning an `agmobile://pair?url=...&code=...&v=1&fp=...&name=...` or `https://*.trycloudflare.com/#pair=...` QR code opens `MainActivity` directly and completes pairing automatically.
 - **Manual Entry:** Switch to the **Manual** tab on the pairing screen, enter the Bridge URL (e.g. `http://192.168.1.42:18765` or `https://<subdomain>.trycloudflare.com`) and the `XXXX-XXXX` code.
 

@@ -1,27 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none" role="img" aria-label="Antigravity Mobile">
   <defs>
-    <linearGradient id="bg512" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#191e2b"/>
-      <stop offset="100%" stop-color="#0b0d12"/>
+    <linearGradient id="agm-bg" x1="32" y1="0" x2="480" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222228"/>
+      <stop offset="52%" stop-color="#131317"/>
+      <stop offset="100%" stop-color="#09090C"/>
     </linearGradient>
-    <radialGradient id="glow512" cx="50%" cy="38%" r="54%">
-      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.42"/>
-      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    <radialGradient id="agm-glow" cx="240" cy="330" r="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/>
+      <stop offset="56%" stop-color="#10B981" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="wing512" x1="256" y1="104" x2="256" y2="380" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#e0e7ff"/>
-      <stop offset="50%" stop-color="#818cf8"/>
-      <stop offset="100%" stop-color="#4f46e5"/>
+    <linearGradient id="agm-rim" x1="32" y1="0" x2="480" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.36"/>
     </linearGradient>
+    <linearGradient id="agm-sheen" x1="256" y1="0" x2="256" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="agm-delta" x1="60" y1="30" x2="60" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D8D8E0"/>
+    </linearGradient>
+    <radialGradient id="agm-orb" cx="58" cy="78.5" r="8.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A7F3D0"/>
+      <stop offset="48%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </radialGradient>
   </defs>
-  <rect width="512" height="512" rx="116" fill="url(#bg512)"/>
-  <rect width="512" height="512" rx="116" fill="url(#glow512)"/>
-  <rect x="14" y="14" width="484" height="484" rx="102" stroke="#ffffff" stroke-opacity="0.1" stroke-width="5"/>
-  <ellipse cx="256" cy="298" rx="146" ry="54" stroke="#6366f1" stroke-opacity="0.48" stroke-width="7" stroke-dasharray="24 16"/>
-  <ellipse cx="256" cy="298" rx="184" ry="70" stroke="#38bdf8" stroke-opacity="0.18" stroke-width="3"/>
-  <path d="M256 112L384 357C389.5 367.5 381.8 380 370 380H308C300 380 293 375 289.8 367.8L256 294L222.2 367.8C219 375 212 380 204 380H142C130.2 380 122.5 367.5 128 357L256 112Z" fill="url(#wing512)"/>
-  <circle cx="256" cy="242" r="26" fill="#0c0e12"/>
-  <circle cx="256" cy="242" r="14" fill="#10b981"/>
-  <circle cx="384" cy="138" r="28" fill="#10b981" fill-opacity="0.22"/>
-  <circle cx="384" cy="138" r="13" fill="#10b981"/>
+  <rect width="512" height="512" rx="118" fill="url(#agm-bg)"/>
+  <rect width="512" height="512" rx="118" fill="url(#agm-glow)"/>
+  <path d="M118 3H394C457.5 3 509 54.5 509 118V176C400 210 112 210 3 176V118C3 54.5 54.5 3 118 3Z" fill="url(#agm-sheen)"/>
+  <rect x="4" y="4" width="504" height="504" rx="114" stroke="url(#agm-rim)" stroke-width="6"/>
+
+  <g transform="translate(-10 -10) scale(4.16)">
+    <path d="M57.5 32.8C58.6 30.4 61.4 30.4 62.5 32.8L89.6 90.4C90.7 92.8 89 95.5 86.3 95.5H77.4C75.9 95.5 74.6 94.6 74 93.2L60 62.6L46 93.2C45.4 94.6 44.1 95.5 42.6 95.5H33.7C31 95.5 29.3 92.8 30.4 90.4L57.5 32.8Z" fill="url(#agm-delta)"/>
+    <circle cx="60" cy="83.5" r="10.8" fill="#10B981" fill-opacity="0.22"/>
+    <circle cx="60" cy="83.5" r="6.5" fill="url(#agm-orb)"/>
+    <path d="M76 34.5A12.5 12.5 0 0 1 87.2 45.7" stroke="#34D399" stroke-width="4" stroke-linecap="round"/>
+    <path d="M79.6 25.8A21.5 21.5 0 0 1 96.2 42.4" stroke="#10B981" stroke-opacity="0.58" stroke-width="3.6" stroke-linecap="round"/>
+  </g>
 </svg>

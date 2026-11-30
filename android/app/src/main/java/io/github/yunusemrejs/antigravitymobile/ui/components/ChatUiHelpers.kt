@@ -26,7 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -345,53 +348,101 @@ fun PulsingLiveDot(
 }
 
 /**
- * Minimal geometric Antigravity orbital delta emblem used on the Empty Chat
- * welcome canvas and QR Pairing screen.
+ * Unified Antigravity Mobile brand mark: Obsidian squircle + sculpted platinum Ascension Delta
+ * + levitating emerald gravity core + dual wireless telemetry arcs. Identical across the
+ * Antigravity Plugin sidebar, Side Pane, Android launcher icon, PWA, and Compose screens.
  */
 @Composable
 fun AntigravityLogoMark(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
-    inkColor: Color = MaterialTheme.colorScheme.onBackground,
-    orbitColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-    beaconColor: Color = LocalAntigravityStatusColors.current.running,
+    inkColor: Color = Color(0xFFFAFAFC),
+    beaconColor: Color = Color(0xFF34D399),
 ) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val strokeWidth = (w * 0.055f).coerceAtLeast(1.8f)
+        val corner = w * 0.24f
 
-        // Minimal orbital arc
-        val orbitPath = Path().apply {
-            moveTo(w * 0.14f, h * 0.62f)
-            cubicTo(w * 0.14f, h * 0.34f, w * 0.36f, h * 0.20f, w * 0.62f, h * 0.22f)
-            cubicTo(w * 0.80f, h * 0.24f, w * 0.90f, h * 0.38f, w * 0.88f, h * 0.54f)
-            cubicTo(w * 0.86f, h * 0.72f, w * 0.66f, h * 0.84f, w * 0.40f, h * 0.82f)
-            cubicTo(w * 0.24f, h * 0.80f, w * 0.14f, h * 0.72f, w * 0.14f, h * 0.62f)
-        }
-        drawPath(
-            path = orbitPath,
-            color = orbitColor,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        // Obsidian squircle tile + subtle emerald bottom glow + hairline specular rim
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF222228), Color(0xFF131317), Color(0xFF09090C)),
+                start = Offset(w * 0.1f, 0f),
+                end = Offset(w * 0.9f, h),
+            ),
+            cornerRadius = CornerRadius(corner, corner),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x4710B981), Color(0x0010B981)),
+                center = Offset(w * 0.47f, h * 0.65f),
+                radius = w * 0.44f,
+            ),
+            radius = w * 0.44f,
+            center = Offset(w * 0.47f, h * 0.65f),
+        )
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0x3BFFFFFF), Color(0x12FFFFFF), Color(0x5934D399)),
+                start = Offset(0f, 0f),
+                end = Offset(w, h),
+            ),
+            cornerRadius = CornerRadius(corner, corner),
+            style = Stroke(width = (w * 0.022f).coerceAtLeast(1.2f)),
         )
 
-        // Geometric Antigravity delta core
+        // Sculpted Ascension Delta (matches canonical 128x128 SVG geometry)
+        fun sx(v: Float) = w * (v / 128f)
+        fun sy(v: Float) = h * (v / 128f)
         val deltaPath = Path().apply {
-            moveTo(w * 0.50f, h * 0.20f)
-            lineTo(w * 0.73f, h * 0.75f)
-            lineTo(w * 0.60f, h * 0.75f)
-            lineTo(w * 0.50f, h * 0.49f)
-            lineTo(w * 0.40f, h * 0.75f)
-            lineTo(w * 0.27f, h * 0.75f)
+            moveTo(sx(57.5f), sy(32.8f))
+            cubicTo(sx(58.6f), sy(30.4f), sx(61.4f), sy(30.4f), sx(62.5f), sy(32.8f))
+            lineTo(sx(89.6f), sy(90.4f))
+            cubicTo(sx(90.7f), sy(92.8f), sx(89.0f), sy(95.5f), sx(86.3f), sy(95.5f))
+            lineTo(sx(77.4f), sy(95.5f))
+            cubicTo(sx(75.9f), sy(95.5f), sx(74.6f), sy(94.6f), sx(74.0f), sy(93.2f))
+            lineTo(sx(60.0f), sy(62.6f))
+            lineTo(sx(46.0f), sy(93.2f))
+            cubicTo(sx(45.4f), sy(94.6f), sx(44.1f), sy(95.5f), sx(42.6f), sy(95.5f))
+            lineTo(sx(33.7f), sy(95.5f))
+            cubicTo(sx(31.0f), sy(95.5f), sx(29.3f), sy(92.8f), sx(30.4f), sy(90.4f))
             close()
         }
         drawPath(path = deltaPath, color = inkColor)
 
-        // Subtle live emerald orbital beacon
+        // Levitating live emerald gravity core + glow halo
+        drawCircle(
+            color = Color(0x3810B981),
+            radius = sx(10.8f),
+            center = Offset(sx(60f), sy(83.5f)),
+        )
         drawCircle(
             color = beaconColor,
-            radius = w * 0.068f,
-            center = Offset(w * 0.75f, h * 0.25f),
+            radius = sx(6.5f),
+            center = Offset(sx(60f), sy(83.5f)),
+        )
+
+        // Dual wireless telemetry arcs at top-right apex
+        val innerArcSize = Size(sx(25f), sy(25f))
+        drawArc(
+            color = beaconColor,
+            startAngle = -72f,
+            sweepAngle = 62f,
+            useCenter = false,
+            topLeft = Offset(sx(63.5f), sy(33.8f)),
+            size = innerArcSize,
+            style = Stroke(width = sx(4.0f).coerceAtLeast(1.8f), cap = StrokeCap.Round),
+        )
+        val outerArcSize = Size(sx(43f), sy(43f))
+        drawArc(
+            color = Color(0x9410B981),
+            startAngle = -72f,
+            sweepAngle = 62f,
+            useCenter = false,
+            topLeft = Offset(sx(56.2f), sy(24.8f)),
+            size = outerArcSize,
+            style = Stroke(width = sx(3.6f).coerceAtLeast(1.6f), cap = StrokeCap.Round),
         )
     }
 }

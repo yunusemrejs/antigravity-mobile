@@ -14,7 +14,7 @@
 
 ## 1. Executive Summary
 
-Antigravity Mobile is an independent, local-first remote control hub for **Google Antigravity IDE**. From Antigravity's Side Pane MCP App (`Mobile Control`) or from the terminal (`npx antigravity-mobile pair`), developers generate a cryptographically secure, single-use 5-minute QR code and scan it with any Android phone. Scanning pairs either:
+Antigravity Mobile is an independent, local-first remote control hub for **Google Antigravity IDE**. From Antigravity's Side Pane MCP App (`Antigravity Mobile`) or from the terminal (`npx antigravity-mobile pair`), developers generate a cryptographically secure, single-use 5-minute QR code and scan it with any Android phone. Scanning pairs either:
 
 1. **Instant Android PWA (`mobile-web/`):** Zero-install, zero-tracker ES2022 Progressive Web App served directly by the local bridge server. Auto-pairs via the `#pair=...` URL fragment, strips the code from browser history, and supports Chrome's `BarcodeDetector` QR scanner.
 2. **Native Android Companion App (`android/`):** 100% OSI-clean Kotlin 2.0 + Jetpack Compose + Material 3 Dynamic Color app (`io.github.yunusemrejs.antigravitymobile`) featuring CameraX + Apache-2.0 ZXing Core QR scanning (zero proprietary Play Services / barcode SDKs — AOSP, GrapheneOS, and F-Droid compatible), `agmobile://` deep linking, Android Keystore-backed `EncryptedSharedPreferences`, OkHttp REST + SSE streaming, and native Android `NotificationChannel` alerts.
@@ -86,7 +86,7 @@ Antigravity IDE UI
 
 - **Resource:** `ui://antigravity-mobile/hub.html` (`mimeType: "text/html;profile=mcp-app"`, `_meta: { ui: { prefersBorder: false } }`)
 - **Model Tools:**
-  - `agm_open_mobile_hub({})` — Entrypoints `aux_pane` & `global` (`title: "Mobile Control"`). Auto-starts local bridge, creates a fresh scannable inline SVG QR code, returns compact `content` + `structuredContent`.
+  - `agm_open_mobile_hub({})` — Entrypoints `aux_pane` & `global` (`title: "Antigravity Mobile"`). Auto-starts local bridge, creates a fresh scannable inline SVG QR code, returns compact `content` + `structuredContent`.
   - `agm_pair_device({ mode?: "lan" | "tunnel" | "local", port?: number })` — Starts bridge (and optional opt-in Cloudflare tunnel), returns 5-minute single-use code, SVG QR, ASCII QR, HTTPS/HTTP PWA URL, and `agmobile://` deep link.
   - `agm_bridge_status({})` — Live bridge URL, LAN IP, tunnel status, Language Server connectivity, paired device count, active SSE client count.
   - `agm_list_devices({})` — Lists paired Android devices without exposing raw Bearer tokens.

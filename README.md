@@ -26,7 +26,7 @@ npx -y antigravity-mobile install
 curl -fsSL https://raw.githubusercontent.com/yunusemrejs/antigravity-mobile/main/scripts/install.sh | bash
 ```
 
-Then pair your Android phone in one command (or open **Mobile Control** in Antigravity's Side Pane):
+Then pair your Android phone in one command (or open **Antigravity Mobile** in Antigravity's Side Pane):
 
 ```bash
 npx -y antigravity-mobile pair --lan      # Same Wi-Fi (prints scannable ASCII QR)
@@ -63,7 +63,7 @@ git clone https://github.com/yunusemrejs/antigravity-mobile.git
 cd antigravity-mobile && ./scripts/install.sh
 ```
 
-Then ask Antigravity: *"Open Mobile Control and generate a QR code for my Android phone."*
+Then ask Antigravity: *"Open Antigravity Mobile and generate a QR code for my Android phone."*
 
 **On Android:**
 - **Instant PWA (0 MB install):** Point your Android camera at the QR code -> Chrome opens `#pair=...`, auto-exchanges the single-use code, strips the URL fragment, and lands straight on your live dashboard. Tap **Add to Home screen** for full-screen mode.
@@ -77,7 +77,7 @@ Captures rendered at Android Pixel mobile viewport (`390×844`, 2× DPR) against
 
 ### Step 1 -> Install in 1 Line & Scan the QR Code
 
-Run `npx -y antigravity-mobile install` (or the 1-line `curl | bash` installer above), open **Mobile Control** in Antigravity's Side Pane (or run `npx -y antigravity-mobile pair --lan` / `--tunnel`), and scan the QR code from Android.
+Run `npx -y antigravity-mobile install` (or the 1-line `curl | bash` installer above), open **Antigravity Mobile** in Antigravity's Side Pane (or run `npx -y antigravity-mobile pair --lan` / `--tunnel`), and scan the QR code from Android.
 
 ### Step 2 -> Steer Sessions, Models & Effort, Git Diffs, Swarms & MCP from Android
 
@@ -195,7 +195,7 @@ Step-by-step setup and Gradle build commands: [docs/ANDROID_SETUP.md](./docs/AND
 
 | MCP Tool | Visibility | Purpose |
 | --- | --- | --- |
-| `agm_open_mobile_hub` | Model + UI (`aux_pane`, `global`) | Auto-starts bridge, generates fresh inline SVG QR, opens **Mobile Control** panel |
+| `agm_open_mobile_hub` | Model + UI (`aux_pane`, `global`) | Auto-starts bridge, generates fresh inline SVG QR, opens **Antigravity Mobile** panel |
 | `agm_pair_device` | Model | Generates single-use 5-min QR (SVG + ASCII) and both Web `#pair=` & `agmobile://` URIs (`lan` / `tunnel` / `local`) |
 | `agm_bridge_status` | Model | Returns bridge URL, LAN IP, tunnel status, Language Server status, paired devices, and active SSE clients |
 | `agm_list_devices` | Model | Lists paired Android devices (`deviceId`, name, platform, paired/last-seen timestamps — never raw tokens) |
@@ -225,7 +225,7 @@ npx antigravity-mobile revoke <device-id>
 Every QR code carries an 8-character Crockford Base32 pairing code that expires in **5 minutes** and is strictly **single-use**. Exchanging the code is IP rate-limited (max 8 attempts per 5 minutes), verified with `crypto.timingSafeEqual`, and issues a 256-bit random Bearer token stored on disk **only as a SHA-256 hash** (`0o600`)—raw tokens are never written to `devices.json` or `debug.log`. Web QR URLs place `#pair=...` inside the URL fragment so codes never leak in HTTP request logs or `Referer` headers.
 
 ### 2. Can I control Antigravity from 4G/5G outside my home or office Wi-Fi?
-Yes. Opt in to **Cloudflare Remote Tunnel** inside the Antigravity Side Pane (`Mobile Control`) or run `npx antigravity-mobile pair --tunnel`. Antigravity Mobile launches `cloudflared` pointed at your loopback bridge (`127.0.0.1:18765`), exposes an ephemeral TLS `https://*.trycloudflare.com` URL protected by your Bearer token, and terminates the tunnel cleanly on exit (opt-in and subject to Cloudflare's own Terms of Service). For permanent private access with a stable hostname, run the bridge over **Tailscale**.
+Yes. Opt in to **Cloudflare Remote Tunnel** inside the Antigravity Side Pane (**Antigravity Mobile**) or run `npx antigravity-mobile pair --tunnel`. Antigravity Mobile launches `cloudflared` pointed at your loopback bridge (`127.0.0.1:18765`), exposes an ephemeral TLS `https://*.trycloudflare.com` URL protected by your Bearer token, and terminates the tunnel cleanly on exit (opt-in and subject to Cloudflare's own Terms of Service). For permanent private access with a stable hostname, run the bridge over **Tailscale**.
 
 ### 3. Does Antigravity Mobile require a cloud account or send my code to third-party servers?
 No. Antigravity Mobile is **100% local-first** with zero user accounts, zero author-operated cloud relay, and zero analytics telemetry (GDPR/KVKK friendly—your prompts, transcripts, and code never touch author servers). In loopback, Wi-Fi LAN, or Tailscale mode, all traffic remains strictly on your private network; if you opt in to Cloudflare Quick Tunnel, Cloudflare acts solely as an encrypted TLS transport pipe while authentication and storage stay exclusively on your workstation.

@@ -166,15 +166,7 @@ fun QrPairScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
         ) {
-            Surface(
-                color = statusColors.composerPill,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.size(46.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    AntigravityLogoMark(size = 30.dp)
-                }
-            }
+            AntigravityLogoMark(size = 44.dp)
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(

@@ -1,6 +1,6 @@
 {
   "name": "Antigravity Mobile",
-  "short_name": "Antigravity",
+  "short_name": "Antigravity Mobile",
   "description": "Zero-install mobile PWA for Antigravity chats, projects, swarms, agents, plugins, and MCP servers.",
   "start_url": "/",
   "scope": "/",

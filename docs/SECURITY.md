@@ -55,7 +55,7 @@
 
 ### T1: Shoulder-Surfing or Intercepting a QR Code
 - **Risk:** Someone photographs the Antigravity Side Pane QR code or intercepts a shared pairing URL.
-- **Mitigation:** Every QR code expires in **5 minutes** and is **single-use**. As soon as your phone completes `POST /api/v1/pair/exchange`, the code is invalidated permanently. You can inspect active devices at any time in the Antigravity Side Pane (`Mobile Control`), via `agm_list_devices`, or via `npx antigravity-mobile devices`, and revoke any device in one click (invalidating its Bearer token immediately).
+- **Mitigation:** Every QR code expires in **5 minutes** and is **single-use**. As soon as your phone completes `POST /api/v1/pair/exchange`, the code is invalidated permanently. You can inspect active devices at any time in the Antigravity Side Pane (**Antigravity Mobile**), via `agm_list_devices`, or via `npx antigravity-mobile devices`, and revoke any device in one click (invalidating its Bearer token immediately).
 
 ### T2: Network Exposure (Loopback vs. LAN vs. Tunnel)
 - **Localhost (`127.0.0.1`, Default):** Safest mode; reachable only locally or via `adb reverse tcp:18765 tcp:18765` USB forwarding.

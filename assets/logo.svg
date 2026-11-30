@@ -1,38 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Antigravity Mobile Logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none" role="img" aria-label="Antigravity Mobile">
   <defs>
-    <linearGradient id="agmBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#111827"/>
-      <stop offset="55%" stop-color="#1E1B4B"/>
-      <stop offset="100%" stop-color="#0F172A"/>
+    <linearGradient id="agm-bg" x1="16" y1="10" x2="112" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222228"/>
+      <stop offset="52%" stop-color="#131317"/>
+      <stop offset="100%" stop-color="#09090C"/>
     </linearGradient>
-    <linearGradient id="agmAccent" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="100%" stop-color="#6366F1"/>
+    <radialGradient id="agm-glow" cx="60" cy="80" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/>
+      <stop offset="56%" stop-color="#10B981" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="agm-rim" x1="14" y1="10" x2="114" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.36"/>
     </linearGradient>
-    <linearGradient id="agmShine" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+    <linearGradient id="agm-sheen" x1="64" y1="10" x2="64" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.1"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
+    <linearGradient id="agm-delta" x1="60" y1="30" x2="60" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D8D8E0"/>
+    </linearGradient>
+    <radialGradient id="agm-orb" cx="58" cy="78.5" r="8.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A7F3D0"/>
+      <stop offset="48%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </radialGradient>
   </defs>
-  <!-- 10% baked-in margin around 102x102 squircle -->
-  <rect x="13" y="13" width="102" height="102" rx="26" fill="url(#agmBg)"/>
-  <rect x="14.5" y="14.5" width="99" height="99" rx="24.5" fill="none" stroke="url(#agmAccent)" stroke-opacity="0.5" stroke-width="2"/>
-  <path d="M39 14.5h50c13.5 0 24.5 11 24.5 24.5v14C92 62 54 62 14.5 53V39C14.5 25.5 25.5 14.5 39 14.5z" fill="url(#agmShine)"/>
-  <!-- Phone chassis -->
-  <rect x="42" y="31" width="44" height="66" rx="10" fill="#0B1120" stroke="#E2E8F0" stroke-width="3.2"/>
-  <line x1="57" y1="38" x2="71" y2="38" stroke="#64748B" stroke-width="2.6" stroke-linecap="round"/>
-  <!-- Minimalist QR / live telemetry matrix inside screen -->
-  <rect x="50" y="46" width="11" height="11" rx="2" fill="none" stroke="#34D399" stroke-width="2.6"/>
-  <rect x="54" y="50" width="3" height="3" rx="0.6" fill="#34D399"/>
-  <rect x="67" y="46" width="11" height="11" rx="2" fill="none" stroke="#818CF8" stroke-width="2.6"/>
-  <rect x="71" y="50" width="3" height="3" rx="0.6" fill="#818CF8"/>
-  <rect x="50" y="63" width="11" height="11" rx="2" fill="none" stroke="#818CF8" stroke-width="2.6"/>
-  <rect x="54" y="67" width="3" height="3" rx="0.6" fill="#818CF8"/>
-  <rect x="67" y="63" width="5" height="5" rx="1.2" fill="#34D399"/>
-  <rect x="74" y="69" width="4.5" height="5" rx="1.2" fill="#E2E8F0"/>
-  <!-- Bottom indicator pill -->
-  <line x1="56" y1="88" x2="72" y2="88" stroke="#94A3B8" stroke-width="2.6" stroke-linecap="round"/>
-  <!-- Orbital live signal arcs -->
-  <path d="M92 43a12 12 0 0 1 0 18" fill="none" stroke="#34D399" stroke-width="3" stroke-linecap="round"/>
-  <path d="M36 61a12 12 0 0 1 0-18" fill="none" stroke="#818CF8" stroke-width="3" stroke-linecap="round"/>
+  <!-- ~8% transparent margin around 108x108 obsidian squircle for Antigravity plugin & sidebar frames -->
+  <rect x="10" y="10" width="108" height="108" rx="28" fill="url(#agm-bg)"/>
+  <rect x="10" y="10" width="108" height="108" rx="28" fill="url(#agm-glow)"/>
+  <path d="M38 11H90C104.9 11 117 23.1 117 38V49C94 57 34 57 11 49V38C11 23.1 23.1 11 38 11Z" fill="url(#agm-sheen)"/>
+  <rect x="10.75" y="10.75" width="106.5" height="106.5" rx="27.25" stroke="url(#agm-rim)" stroke-width="1.5"/>
+
+  <!-- Sculpted Antigravity Ascension Delta (wider arch for floating core breathing room) -->
+  <path d="M57.5 32.8C58.6 30.4 61.4 30.4 62.5 32.8L89.6 90.4C90.7 92.8 89 95.5 86.3 95.5H77.4C75.9 95.5 74.6 94.6 74 93.2L60 62.6L46 93.2C45.4 94.6 44.1 95.5 42.6 95.5H33.7C31 95.5 29.3 92.8 30.4 90.4L57.5 32.8Z" fill="url(#agm-delta)"/>
+
+  <!-- Levitating Live Emerald Gravity Core -->
+  <circle cx="60" cy="83.5" r="10.8" fill="#10B981" fill-opacity="0.22"/>
+  <circle cx="60" cy="83.5" r="6.5" fill="url(#agm-orb)"/>
+
+  <!-- Dual Wireless Mobile Telemetry Arcs -->
+  <path d="M76 34.5A12.5 12.5 0 0 1 87.2 45.7" stroke="#34D399" stroke-width="4" stroke-linecap="round"/>
+  <path d="M79.6 25.8A21.5 21.5 0 0 1 96.2 42.4" stroke="#10B981" stroke-opacity="0.58" stroke-width="3.6" stroke-linecap="round"/>
 </svg>

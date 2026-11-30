@@ -52,7 +52,7 @@ if [ ! -f "$SRC_DIR/plugin.json" ]; then
 fi
 
 if [ ! -f "$SRC_DIR/ui/hub.html" ]; then
-  echo "Building Antigravity Mobile Control Hub MCP App UI..."
+  echo "Building Antigravity Mobile MCP App UI..."
   (cd "$SRC_DIR" && npm run build:ui)
 fi
 
@@ -100,7 +100,7 @@ if [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
 fi
 
 echo ""
-echo "Ready! Open 'Mobile Control' in Antigravity or pair from your terminal with:"
+echo "Ready! Open 'Antigravity Mobile' in Antigravity or pair from your terminal with:"
 if [ -n "$CLI_LINKED" ]; then
   echo "  antigravity-mobile pair --lan"
 else

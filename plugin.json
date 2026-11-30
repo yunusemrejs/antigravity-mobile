@@ -11,7 +11,7 @@
   "repository": "https://github.com/yunusemrejs/antigravity-mobile",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open Antigravity Mobile Control and generate a QR pairing code for my Android phone",
+    "Open Antigravity Mobile and generate a QR pairing code for my Android phone",
     "Check mobile bridge status, active tunnel URL, and paired Android devices",
     "Send a test notification to my paired phone and run a mobile bridge health check"
   ]

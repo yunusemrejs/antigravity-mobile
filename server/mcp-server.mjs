@@ -49,8 +49,8 @@ const HUB_PANE_META = {
   ui: { resourceUri: HUB_URI },
   "com.google.antigravity/ui": {
     entrypoints: [
-      { type: "aux_pane", title: "Mobile Control" },
-      { type: "global", title: "Mobile Control" },
+      { type: "aux_pane", title: "Antigravity Mobile" },
+      { type: "global", title: "Antigravity Mobile" },
     ],
   },
 };
@@ -62,9 +62,9 @@ const APP_ONLY_META = {
 const TOOLS = [
   {
     name: "agm_open_mobile_hub",
-    title: "Mobile Control",
+    title: "Antigravity Mobile",
     description:
-      "Opens the interactive Antigravity Mobile Control Hub in the Side Pane or Global Sidebar. Auto-starts the local bridge (loopback-only by default, opt-in LAN or Cloudflare Tunnel), generates a fresh 5-minute single-use scannable QR code SVG, and displays paired Android devices and live status. Every argument is optional.",
+      "Opens the interactive Antigravity Mobile hub in the Side Pane or Global Sidebar. Auto-starts the local bridge (loopback-only by default, opt-in LAN or Cloudflare Tunnel), generates a fresh 5-minute single-use scannable QR code SVG, and displays paired Android devices and live status. Every argument is optional.",
     inputSchema: {
       type: "object",
       properties: {
@@ -497,7 +497,7 @@ async function handleToolCall(name, args = {}) {
       generateFreshPairing(requestedMode);
       const snap = await buildHubSnapshot({ ensureRunning: false, ensureQr: false });
       const summary = [
-        `Antigravity Mobile Control Hub is open (${snap.bridge.mode.toUpperCase()} mode on ${snap.bridge.activeUrl}).`,
+        `Antigravity Mobile is open (${snap.bridge.mode.toUpperCase()} mode on ${snap.bridge.activeUrl}).`,
         snap.pairing
           ? `Pairing code: ${snap.pairing.code} (single-use, expires in ${snap.pairing.ttlSeconds}s).`
           : "",
@@ -696,7 +696,7 @@ async function handleToolCall(name, args = {}) {
       if (act === "send_test_alert") {
         const title = String(args.title || "Antigravity Test Alert").slice(0, 140);
         const body = String(
-          args.body || "Live SSE ping from Antigravity Mobile Control Hub."
+          args.body || "Live SSE ping from Antigravity Mobile."
         ).slice(0, 600);
         const severity = ["info", "success", "warning", "error"].includes(args.severity)
           ? args.severity
@@ -764,7 +764,7 @@ async function handleRequest(msg) {
         resources: [
           {
             uri: HUB_URI,
-            name: "Antigravity Mobile Control Hub",
+            name: "Antigravity Mobile",
             description:
               "Interactive Antigravity MCP App for QR pairing, Wi-Fi LAN / Cloudflare Tunnel mode switching, paired Android device management, and live phone alerts.",
             mimeType: "text/html;profile=mcp-app",

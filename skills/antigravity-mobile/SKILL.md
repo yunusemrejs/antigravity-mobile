@@ -16,7 +16,7 @@ Control and monitor Google Antigravity from your Android phone with zero cloud a
 
 | User Request | Action / Tool |
 | --- | --- |
-| Open Mobile Control side pane or show QR code | Call `agm_open_mobile_hub({})` |
+| Open Antigravity Mobile side pane or show QR code | Call `agm_open_mobile_hub({})` |
 | Generate fresh QR code over Wi-Fi LAN or 4G/5G tunnel | Call `agm_pair_device({ mode: "lan" \| "tunnel" \| "local" })` |
 | Check bridge URL, LAN IP, tunnel, LS health, or connected phones | Call `agm_bridge_status({})` |
 | List or revoke paired Android devices | Call `agm_list_devices({})` or `agm_revoke_device({ device_id })` |

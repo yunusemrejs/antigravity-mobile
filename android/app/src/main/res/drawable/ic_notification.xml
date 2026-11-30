@@ -4,10 +4,17 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Monochrome Antigravity Ascension Delta + Levitating Core + Wireless Signal Arc -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M12,3 L20,20 L16.4,20 L12,10.8 L7.6,20 L4,20 Z" />
+        android:pathData="M10.4,4.2 C10.7,3.6 11.4,3.6 11.7,4.2 L17.9,18.2 C18.2,18.9 17.7,19.6 17.0,19.6 H14.8 C14.4,19.6 14.0,19.3 13.8,19.0 L11.0,12.2 L8.2,19.0 C8.0,19.3 7.6,19.6 7.2,19.6 H5.0 C4.3,19.6 3.8,18.9 4.1,18.2 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M18.5,5.5 A2,2 0 1,1 18.49,5.5 Z" />
+        android:pathData="M11.0,15.3 A1.85,1.85 0 1,1 10.99,15.3 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M15.2,5.6 A4.4,4.4 0 0,1 19.2,9.6"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
 </vector>
