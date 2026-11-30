@@ -336,4 +336,41 @@ class ModelsSerializationTest {
         assertEquals(1, detail.continuations.size)
         assertTrue(detail.events.first().isContinuation)
     }
+
+    @Test
+    fun `tolerates sub-millisecond floating-point mtimeMs and uptimeSec values`() {
+        val raw = """
+            {
+              "ok": true,
+              "session": { "id": "sess-swarm", "title": "Swarm session", "status": "idle" },
+              "events": [],
+              "children": [],
+              "swarm": {
+                "id": "sess-swarm",
+                "title": "APFS Float Timestamp Swarm",
+                "updatedAt": "2026-11-30T00:30:23.021Z",
+                "mtimeMs": 1795998623021.0103,
+                "status": "idle",
+                "activeCount": 0,
+                "memberCount": 1,
+                "messageCount": 5,
+                "lastSeq": 5,
+                "members": []
+              },
+              "outbox": []
+            }
+        """.trimIndent()
+
+        val detail = BridgeJson.decodeFromString<SessionDetailResponse>(raw)
+        assertEquals(1795998623021L, detail.swarm?.mtimeMs)
+
+        val healthRaw = """{"ok":true,"uptimeSec":42.85}"""
+        val health = BridgeJson.decodeFromString<HealthResponse>(healthRaw)
+        assertEquals(42L, health.uptimeSec)
+
+        val overviewRaw = """{"hostName":"Mac","uptimeSec":99.12,"activeSwarms":[{"id":"sw-1","mtimeMs":null}]}"""
+        val overview = BridgeJson.decodeFromString<Overview>(overviewRaw)
+        assertEquals(99L, overview.uptimeSec)
+        assertEquals(null, overview.activeSwarms.first().mtimeMs)
+    }
 }

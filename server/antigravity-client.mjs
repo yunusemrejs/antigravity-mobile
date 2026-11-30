@@ -499,13 +499,13 @@ export function createAntigravityClient(options = {}) {
         }
         if (includeEvents) {
           events.push({
-            stepIndex: obj.step_index ?? events.length,
+            stepIndex: Number.isFinite(Number(obj.step_index)) ? Math.trunc(Number(obj.step_index)) : events.length,
             conversationId: convId,
             isContinuation,
             role: isSynthetic ? "system" : "user",
             type: obj.type,
             text: redactSecrets(displayClean).slice(0, 8000),
-            timestamp: ts || new Date(st.mtimeMs).toISOString(),
+            timestamp: ts || new Date(Math.trunc(st.mtimeMs)).toISOString(),
             status: obj.status || "DONE",
           });
         }
@@ -541,7 +541,7 @@ export function createAntigravityClient(options = {}) {
         }
 
         events.push({
-          stepIndex: obj.step_index ?? events.length,
+          stepIndex: Number.isFinite(Number(obj.step_index)) ? Math.trunc(Number(obj.step_index)) : events.length,
           conversationId: convId,
           isContinuation,
           role: obj.status === "ERROR" || obj.is_error ? "error" : "assistant",
@@ -549,17 +549,18 @@ export function createAntigravityClient(options = {}) {
           text: redactSecrets(responseText).slice(0, 8000),
           thinking: thinking ? redactSecrets(thinking).slice(0, 360) : null,
           model: obj.model || null,
-          inputTokens: Number.isFinite(obj.input_tokens) ? obj.input_tokens : null,
-          outputTokens: Number.isFinite(obj.output_tokens) ? obj.output_tokens : null,
+          inputTokens: Number.isFinite(obj.input_tokens) ? Math.trunc(obj.input_tokens) : null,
+          outputTokens: Number.isFinite(obj.output_tokens) ? Math.trunc(obj.output_tokens) : null,
           toolCalls,
-          timestamp: ts || new Date(st.mtimeMs).toISOString(),
+          timestamp: ts || new Date(Math.trunc(st.mtimeMs)).toISOString(),
           status: obj.status || "DONE",
         });
       }
     }
 
     const workspacePath = inferWorkspaceFromRaw(raw, homeDir);
-    const updatedAt = lastTs || new Date(st.mtimeMs).toISOString();
+    const mtimeMs = Math.trunc(st.mtimeMs);
+    const updatedAt = lastTs || new Date(mtimeMs).toISOString();
 
     return {
       id: convId,
@@ -570,10 +571,10 @@ export function createAntigravityClient(options = {}) {
       totalErrors,
       workspacePath,
       projectName: workspacePath ? path.basename(workspacePath) : null,
-      createdAt: firstTs || new Date(st.birthtimeMs || st.mtimeMs).toISOString(),
+      createdAt: firstTs || new Date(Math.trunc(st.birthtimeMs || mtimeMs)).toISOString(),
       updatedAt,
-      day: localDateStr(updatedAt) || localDateStr(st.mtimeMs),
-      mtimeMs: st.mtimeMs,
+      day: localDateStr(updatedAt) || localDateStr(mtimeMs),
+      mtimeMs,
       events: includeEvents ? events.slice(-maxEvents) : undefined,
     };
   }
@@ -642,7 +643,7 @@ export function createAntigravityClient(options = {}) {
       try {
         const st = fs.statSync(tPath);
         if (st.size > 0) {
-          candidates.push({ id: ent.name, mtimeMs: st.mtimeMs });
+          candidates.push({ id: ent.name, mtimeMs: Math.trunc(st.mtimeMs) });
         }
       } catch {
         // no transcript
@@ -1093,13 +1094,17 @@ export function createAntigravityClient(options = {}) {
     for (const f of ["board.jsonl", "members.json", "plan.json", "swarm.json"]) {
       try {
         const st = fs.statSync(path.join(swDir, f));
-        if (st.mtimeMs > latestMtimeMs) latestMtimeMs = st.mtimeMs;
+        const fileMtime = Math.trunc(st.mtimeMs);
+        if (fileMtime > latestMtimeMs) latestMtimeMs = fileMtime;
       } catch {
         // optional file
       }
     }
 
-    const tasksMap = planDoc?.tasks && typeof planDoc.tasks === "object" ? planDoc.tasks : {};
+    const tasksMap =
+      planDoc?.tasks && typeof planDoc.tasks === "object" && !Array.isArray(planDoc.tasks)
+        ? planDoc.tasks
+        : {};
     const rawMembers =
       membersDoc?.members && typeof membersDoc.members === "object" ? membersDoc.members : {};
 
@@ -1114,7 +1119,7 @@ export function createAntigravityClient(options = {}) {
         wakeMode: info.wake_mode || null,
         model: info.applied_model || info.model || info.desired_model || null,
         workspaceMode: info.workspace_mode || "inherit",
-        lastReadSeq: Number.isFinite(info.last_read_seq) ? info.last_read_seq : 0,
+        lastReadSeq: Number.isFinite(info.last_read_seq) ? Math.trunc(info.last_read_seq) : 0,
         killed: Boolean(info.killed),
         task: tasksMap[name] || null,
       };
@@ -1140,7 +1145,7 @@ export function createAntigravityClient(options = {}) {
         for (const line of lines) {
           try {
             const m = JSON.parse(line);
-            const seq = Number(m.seq) || 0;
+            const seq = Number.isFinite(Number(m.seq)) ? Math.trunc(Number(m.seq)) : 0;
             if (seq > lastSeq) lastSeq = seq;
             parsedAll.push({
               seq,
@@ -1176,17 +1181,28 @@ export function createAntigravityClient(options = {}) {
       planDoc?.goal?.title ||
       `Swarm ${swarmId.slice(0, 8)}`;
 
+    const safeThreads = Array.isArray(planDoc?.threads)
+      ? planDoc.threads
+          .filter((t) => t && typeof t === "object")
+          .map((t) => ({
+            id: typeof t.id === "string" ? t.id : "",
+            title: typeof t.title === "string" ? t.title : null,
+            goal: typeof t.goal === "string" ? t.goal : null,
+            tasks: Array.isArray(t.tasks) ? t.tasks.map((item) => String(item)) : [],
+          }))
+      : [];
+
     const summary = {
       id: swarmId,
       title: String(title).slice(0, 140),
       goal: planDoc?.goal
         ? { title: planDoc.goal.title || null, line: planDoc.goal.line || null }
         : null,
-      threads: Array.isArray(planDoc?.threads) ? planDoc.threads : [],
+      threads: safeThreads,
       tasks: tasksMap,
       createdAt: swarmMeta?.created_at || (latestMtimeMs ? new Date(latestMtimeMs).toISOString() : null),
       updatedAt: latestMtimeMs ? new Date(latestMtimeMs).toISOString() : null,
-      mtimeMs: latestMtimeMs,
+      mtimeMs: Math.trunc(latestMtimeMs),
       status,
       activeCount,
       memberCount: members.length,
@@ -1217,8 +1233,8 @@ export function createAntigravityClient(options = {}) {
       const boardFile = path.join(swDir, "board.jsonl");
       let mtimeMs = 0;
       try {
-        if (fs.existsSync(boardFile)) mtimeMs = Math.max(mtimeMs, fs.statSync(boardFile).mtimeMs);
-        if (fs.existsSync(membersFile)) mtimeMs = Math.max(mtimeMs, fs.statSync(membersFile).mtimeMs);
+        if (fs.existsSync(boardFile)) mtimeMs = Math.max(mtimeMs, Math.trunc(fs.statSync(boardFile).mtimeMs));
+        if (fs.existsSync(membersFile)) mtimeMs = Math.max(mtimeMs, Math.trunc(fs.statSync(membersFile).mtimeMs));
       } catch {
         continue;
       }
@@ -1607,7 +1623,8 @@ export function createAntigravityClient(options = {}) {
         const full = path.join(targetDir, ent.name);
         try {
           const st = fs.statSync(full);
-          if (st.mtimeMs > latestMtimeMs) latestMtimeMs = st.mtimeMs;
+          const fileMtime = Math.trunc(st.mtimeMs);
+          if (fileMtime > latestMtimeMs) latestMtimeMs = fileMtime;
           const doc = readJsonSafe(full, null);
           if (!doc) continue;
           tools.push({

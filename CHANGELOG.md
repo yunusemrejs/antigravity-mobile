@@ -4,6 +4,14 @@ All notable changes to **Antigravity Mobile** (`yunusemrejs/antigravity-mobile`)
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-11-30
+
+### Fixed
+- **macOS APFS Floating-Point `mtimeMs` Crash in Native Android Client:** Node.js `fs.statSync().mtimeMs` returns sub-millisecond floating-point numbers on APFS (for example `1795998623021.0103`), which caused strict Kotlin `kotlinx.serialization` `Long` deserialization to fail at `$.swarm.mtimeMs` when opening swarm-backed sessions, swarms, or overview payloads.
+  - Truncated all emitted `mtimeMs` and integer counter fields (`stepIndex`, `inputTokens`, `outputTokens`, `seq`, `lastReadSeq`) with `Math.trunc(...)` in `server/antigravity-client.mjs` and normalized `plan.json` `tasks` / `threads` shapes.
+  - Added `FlexibleLongSerializer` in `android/.../data/Models.kt` so the native Android app cleanly decodes integer, floating-point, or string epoch timestamps (`Swarm.mtimeMs`, `HealthResponse.uptimeSec`, `Overview.uptimeSec`) even when talking to `v1.0.0` bridges.
+  - Added regression tests in both `tests/bridge-api.test.mjs` (sub-millisecond `fs.utimesSync` verification) and `android/.../ModelsSerializationTest.kt`.
+
 ## [1.0.0] - 2026-11-29
 
 ### Added

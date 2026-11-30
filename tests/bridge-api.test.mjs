@@ -559,6 +559,43 @@ test("Root-cause #23 invariants: project session filter, >300KB intact transcrip
     assert.equal(promptJson.delivered, true);
     assert.ok(promptJson.conversationId);
     assert.equal(createBodies[1].projectId, undefined, "Follow-up prompt must not forward filesystem path as projectId");
+
+    // 6. Swarm timestamps (mtimeMs) and integer metrics must ALWAYS serialize as JSON integers (never APFS floats)
+    const swarmDir = path.join(fakeHome, ".gemini", "antigravity", "brain", "sess-alpha-1", ".system_generated", "swarm");
+    fs.mkdirSync(swarmDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(swarmDir, "members.json"),
+      JSON.stringify({ title: "Float Check Swarm", members: { coordinator: { role: "coordinator", state: "waiting", last_read_seq: 2 } } }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(swarmDir, "board.jsonl"),
+      JSON.stringify({ seq: 1, agent: "coordinator", text: "Ready", time: "2026-11-30T00:30:23.021Z" }) + "\n",
+      "utf8"
+    );
+    // Force a sub-millisecond mtime to reproduce macOS APFS statSync().mtimeMs fractional numbers
+    const fracSec = 1795998623.02175;
+    fs.utimesSync(path.join(swarmDir, "board.jsonl"), fracSec, fracSec);
+
+    function assertNoFloatNumbers(val, jsonPath = "$") {
+      if (typeof val === "number") {
+        assert.ok(Number.isInteger(val), `Expected JSON integer at ${jsonPath}, got float ${val}`);
+      } else if (Array.isArray(val)) {
+        val.forEach((v, idx) => assertNoFloatNumbers(v, `${jsonPath}[${idx}]`));
+      } else if (val && typeof val === "object") {
+        for (const [k, v] of Object.entries(val)) assertNoFloatNumbers(v, `${jsonPath}.${k}`);
+      }
+    }
+
+    for (const ep of [
+      "/api/v1/overview?fresh=1",
+      "/api/v1/swarms",
+      "/api/v1/swarms/sess-alpha-1",
+      "/api/v1/sessions/sess-alpha-1?maxEvents=50",
+    ]) {
+      const payload = await fetch(`${bridge.localUrl}${ep}`, { headers: auth }).then((r) => r.json());
+      assertNoFloatNumbers(payload, ep);
+    }
   } finally {
     await bridge.close();
     await new Promise((r) => mockLs.close(r));

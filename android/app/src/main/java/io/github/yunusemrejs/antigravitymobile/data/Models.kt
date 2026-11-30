@@ -1,12 +1,44 @@
 package io.github.yunusemrejs.antigravitymobile.data
 
 import androidx.compose.runtime.Immutable
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
+
+/**
+ * Tolerates both integer JSON numbers and floating-point epoch timestamps
+ * (such as macOS APFS `fs.statSync().mtimeMs` values like `1795998623021.0103`).
+ */
+object FlexibleLongSerializer : KSerializer<Long> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("FlexibleLong", PrimitiveKind.LONG)
+
+    override fun deserialize(decoder: Decoder): Long {
+        if (decoder is JsonDecoder) {
+            val primitive = decoder.decodeJsonElement() as? JsonPrimitive ?: return 0L
+            primitive.longOrNull?.let { return it }
+            primitive.doubleOrNull?.let { return it.toLong() }
+            return primitive.content.toDoubleOrNull()?.toLong() ?: 0L
+        }
+        return decoder.decodeLong()
+    }
+
+    override fun serialize(encoder: Encoder, value: Long) {
+        encoder.encodeLong(value)
+    }
+}
 
 val BridgeJson: Json = Json {
     ignoreUnknownKeys = true
@@ -37,6 +69,7 @@ data class HealthResponse(
     val lsConfigured: Boolean = false,
     val lsConnected: Boolean = false,
     val tunnelActive: Boolean = false,
+    @Serializable(with = FlexibleLongSerializer::class)
     val uptimeSec: Long = 0,
     val time: String? = null,
 )
@@ -92,6 +125,7 @@ data class Overview(
     val lsConnected: Boolean = false,
     val lsAddressConfigured: Boolean = false,
     val lsVersion: String? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
     val uptimeSec: Long = 0,
     val counts: OverviewCounts = OverviewCounts(),
     val activeSessions: List<Session> = emptyList(),
@@ -314,6 +348,7 @@ data class Swarm(
     val tasks: Map<String, JsonElement> = emptyMap(),
     val createdAt: String? = null,
     val updatedAt: String? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
     val mtimeMs: Long? = null,
     val status: String = "idle",
     val activeCount: Int = 0,
