@@ -658,7 +658,7 @@ fun ChatScreen(
                         }
 
                         // Centered floating scroll-to-bottom pill right above composer
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = showScrollToBottom,
                             enter = fadeIn(),
                             exit = fadeOut(),
