@@ -1,0 +1,91 @@
+{
+  "name": "antigravity-mobile",
+  "version": "1.0.0",
+  "description": "Unofficial open-source QR mobile controller for Antigravity — monitor & steer sessions, swarms, subagents, projects, plugins & MCP from Android.",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "Yunus Emre Kara",
+    "url": "https://github.com/yunusemrejs"
+  },
+  "homepage": "https://github.com/yunusemrejs/antigravity-mobile#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yunusemrejs/antigravity-mobile.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yunusemrejs/antigravity-mobile/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "antigravity-mobile": "bin/cli.mjs"
+  },
+  "keywords": [
+    "antigravity",
+    "google-antigravity",
+    "antigravity-plugin",
+    "antigravity-mobile",
+    "mcp",
+    "mcp-app",
+    "mcp-server",
+    "android",
+    "pwa",
+    "mobile-controller",
+    "qr-pairing",
+    "ai-agent",
+    "agent-skills",
+    "coding-agent",
+    "swarm",
+    "subagents",
+    "claude-code",
+    "codex",
+    "opencode",
+    "cursor",
+    "windsurf",
+    "gemini-cli",
+    "cloudflare-tunnel",
+    "sse",
+    "developer-tools"
+  ],
+  "files": [
+    "plugin.json",
+    "mcp_config.json",
+    "hooks.json",
+    ".claude-plugin/marketplace.json",
+    "assets/",
+    "bin/",
+    "server/",
+    "hooks/",
+    "ui/hub.html",
+    "mobile-web/",
+    "rules/",
+    "skills/",
+    "agents/",
+    "scripts/",
+    "docs/",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "CHANGELOG.md",
+    "CITATION.cff",
+    "llms.txt",
+    "llms-full.txt"
+  ],
+  "scripts": {
+    "build:ui": "node ui-src/build-ui.mjs",
+    "validate": "node scripts/validate-plugin.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "npm run build:ui && npm run validate && npm test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "esbuild": "^0.28.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

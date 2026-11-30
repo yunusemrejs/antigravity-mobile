@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "mobile": {
+      "command": "sh",
+      "args": [
+        "${PLUGIN_ROOT}/bin/agm-node",
+        "${PLUGIN_ROOT}/server/mcp-server.mjs",
+        "--data-dir=${PLUGIN_DATA}"
+      ],
+      "env": {
+        "AGM_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "AGM_PLUGIN_DATA": "${PLUGIN_DATA}",
+        "AGM_DATA_DIR": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

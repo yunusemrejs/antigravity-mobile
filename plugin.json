@@ -1,0 +1,18 @@
+{
+  "name": "antigravity-mobile",
+  "displayName": "Antigravity Mobile",
+  "version": "1.0.0",
+  "description": "Unofficial open-source Android remote controller for Antigravity: pair via QR code (instant PWA or native Kotlin app) over Wi-Fi LAN or opt-in Cloudflare Tunnel to monitor sessions, prompts, swarms, subagents, projects, plugins, and MCP servers.",
+  "author": {
+    "name": "Yunus Emre Kara",
+    "url": "https://github.com/yunusemrejs"
+  },
+  "homepage": "https://github.com/yunusemrejs/antigravity-mobile#readme",
+  "repository": "https://github.com/yunusemrejs/antigravity-mobile",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Antigravity Mobile Control and generate a QR pairing code for my Android phone",
+    "Check mobile bridge status, active tunnel URL, and paired Android devices",
+    "Send a test notification to my paired phone and run a mobile bridge health check"
+  ]
+}

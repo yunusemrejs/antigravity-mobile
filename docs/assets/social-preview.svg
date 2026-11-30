@@ -1,0 +1,307 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="title desc">
+  <title id="title">Antigravity Mobile — Android Remote Controller for Google Antigravity IDE</title>
+  <desc id="desc">Scan QR in Antigravity IDE to control live sessions, prompts, agent swarms, subagents, projects, plugins, and MCP servers from Android with zero cloud accounts and zero runtime dependencies.</desc>
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090B10"/>
+      <stop offset="52%" stop-color="#0D111A"/>
+      <stop offset="100%" stop-color="#111524"/>
+    </linearGradient>
+    <radialGradient id="indigoGlow" cx="22%" cy="84%" r="48%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="copperGlow" cx="84%" cy="18%" r="44%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#EA580C" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#EA580C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="emeraldGlow" cx="62%" cy="78%" r="36%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentTitle" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="48%" stop-color="#FB923C"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="cardBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#334155" stop-opacity="0.9"/>
+      <stop offset="50%" stop-color="#6366F1" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="phoneBorder" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="50%" stop-color="#6366F1" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#FFFFFF" stroke-opacity="0.032" stroke-width="1"/>
+    </pattern>
+    <filter id="cardShadow" x="-12%" y="-12%" width="128%" height="128%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.6"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect width="1280" height="640" fill="url(#bgGrad)"/>
+  <rect width="1280" height="640" fill="url(#gridPattern)"/>
+  <rect width="1280" height="640" fill="url(#indigoGlow)"/>
+  <rect width="1280" height="640" fill="url(#copperGlow)"/>
+  <rect width="1280" height="640" fill="url(#emeraldGlow)"/>
+
+  <!-- Subtle outer technical frame -->
+  <rect x="20" y="20" width="1240" height="600" rx="22" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1"/>
+
+  <!-- ================= LEFT EDITORIAL COLUMN ================= -->
+  <g transform="translate(68, 68)">
+    <!-- Top Status Pill -->
+    <rect x="0" y="0" width="448" height="34" rx="17" fill="#131926" stroke="#293449" stroke-width="1"/>
+    <circle cx="20" cy="17" r="5" fill="#10B981"/>
+    <circle cx="20" cy="17" r="9" fill="#10B981" fill-opacity="0.22"/>
+    <text x="36" y="22" fill="#CBD5E1" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600" letter-spacing="0.9">OPEN SOURCE · MIT · ZERO RUNTIME DEPS · SSE</text>
+
+    <!-- Brand Mark + Title -->
+    <g transform="translate(0, 62)">
+      <!-- Original geometric signal/orbit mark -->
+      <rect x="0" y="6" width="54" height="54" rx="14" fill="#151C2C" stroke="url(#cardBorder)" stroke-width="1.5"/>
+      <rect x="13" y="19" width="11" height="11" rx="2.5" fill="none" stroke="#F59E0B" stroke-width="2.4"/>
+      <rect x="30" y="19" width="11" height="11" rx="2.5" fill="none" stroke="#818CF8" stroke-width="2.4"/>
+      <rect x="13" y="36" width="11" height="11" rx="2.5" fill="none" stroke="#10B981" stroke-width="2.4"/>
+      <rect x="31.5" y="37.5" width="8" height="8" rx="2" fill="#F8FAFC"/>
+      <text x="72" y="48" fill="#F8FAFC" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="56" font-weight="800" letter-spacing="-1.6">Antigravity</text>
+      <text x="0" y="114" fill="url(#accentTitle)" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="56" font-weight="800" letter-spacing="-1.6">Mobile</text>
+      <rect x="206" y="76" width="172" height="32" rx="16" fill="#1E1B4B" stroke="#6366F1" stroke-opacity="0.65" stroke-width="1"/>
+      <text x="292" y="97" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="0.4">ANDROID + MCP APP</text>
+    </g>
+
+    <!-- Subtitle -->
+    <text x="0" y="218" fill="#CBD5E1" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="22.5" font-weight="400">Scan one QR in Antigravity IDE. Steer live sessions,</text>
+    <text x="0" y="250" fill="#CBD5E1" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="22.5" font-weight="400">agent swarms, subagents &amp; MCP servers from Android.</text>
+
+    <!-- Terminal 1-Line Install Card -->
+    <g transform="translate(0, 282)">
+      <rect x="0" y="0" width="600" height="60" rx="14" fill="#0B0F17" stroke="#2B3548" stroke-width="1.3"/>
+      <rect x="0" y="0" width="600" height="60" rx="14" fill="none" stroke="#F59E0B" stroke-opacity="0.18" stroke-width="1"/>
+      <text x="22" y="36" fill="#F59E0B" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" font-weight="700">$</text>
+      <text x="44" y="36" fill="#F8FAFC" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18.5" font-weight="600">npx -y antigravity-mobile install</text>
+      <rect x="488" y="15" width="96" height="30" rx="8" fill="#152033" stroke="#2D3D58" stroke-width="1"/>
+      <text x="536" y="35" text-anchor="middle" fill="#10B981" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">1-LINE CLI</text>
+    </g>
+
+    <!-- Feature Chips Row -->
+    <g transform="translate(0, 366)">
+      <rect x="0" y="0" width="214" height="36" rx="10" fill="#131926" stroke="#263145" stroke-width="1"/>
+      <circle cx="16" cy="18" r="4" fill="#10B981"/>
+      <text x="29" y="23" fill="#E2E8F0" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">Instant PWA + Kotlin APK</text>
+
+      <rect x="228" y="0" width="186" height="36" rx="10" fill="#131926" stroke="#263145" stroke-width="1"/>
+      <circle cx="244" cy="18" r="4" fill="#F59E0B"/>
+      <text x="257" y="23" fill="#E2E8F0" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">LAN &amp; 4G/5G Tunnel</text>
+
+      <rect x="428" y="0" width="172" height="36" rx="10" fill="#131926" stroke="#263145" stroke-width="1"/>
+      <circle cx="444" cy="18" r="4" fill="#818CF8"/>
+      <text x="457" y="23" fill="#E2E8F0" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">9 Coding Harnesses</text>
+    </g>
+
+    <!-- Performance / Privacy Strip -->
+    <g transform="translate(0, 424)">
+      <text x="0" y="18" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="500">Local-First · SHA-256 Hashed Bearer · 100% Apache-2.0 Android · Zero Cloud</text>
+    </g>
+
+    <!-- Author / Repo Footer -->
+    <g transform="translate(0, 474)">
+      <line x1="0" y1="0" x2="600" y2="0" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1"/>
+      <text x="0" y="30" fill="#E2E8F0" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">github.com/yunusemrejs/antigravity-mobile</text>
+      <text x="600" y="30" text-anchor="end" fill="#94A3B8" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="500">Yunus Emre Kara · MIT 2026</text>
+    </g>
+  </g>
+
+  <!-- ================= RIGHT VISUAL SHOWCASE ================= -->
+  <!-- Back Card: Antigravity IDE Side Pane (Mobile Control QR Hub) -->
+  <g transform="translate(724, 62)" filter="url(#cardShadow)">
+    <rect x="0" y="0" width="278" height="352" rx="18" fill="#121722" stroke="url(#cardBorder)" stroke-width="1.4"/>
+    <!-- Window Chrome -->
+    <rect x="0" y="0" width="278" height="38" rx="18" fill="#171E2E"/>
+    <rect x="0" y="20" width="278" height="18" fill="#171E2E"/>
+    <circle cx="18" cy="19" r="4.5" fill="#F43F5E" fill-opacity="0.8"/>
+    <circle cx="33" cy="19" r="4.5" fill="#F59E0B" fill-opacity="0.8"/>
+    <circle cx="48" cy="19" r="4.5" fill="#10B981" fill-opacity="0.8"/>
+    <text x="148" y="23" text-anchor="middle" fill="#CBD5E1" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700">Antigravity · Mobile Control</text>
+
+    <!-- Status Pills -->
+    <rect x="16" y="52" width="100" height="22" rx="11" fill="#064E3B" fill-opacity="0.65" stroke="#10B981" stroke-opacity="0.5" stroke-width="1"/>
+    <circle cx="28" cy="63" r="3.2" fill="#34D399"/>
+    <text x="37" y="67" fill="#A7F3D0" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700">LS READY</text>
+
+    <rect x="124" y="52" width="138" height="22" rx="11" fill="#1E1B4B" stroke="#6366F1" stroke-opacity="0.5" stroke-width="1"/>
+    <text x="193" y="67" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700">PAIR · 04:58 TTL</text>
+
+    <!-- Crisp Vector QR Code Tile -->
+    <rect x="44" y="88" width="190" height="190" rx="14" fill="#F8FAFC"/>
+    <g transform="translate(59, 103)" fill="#0B0F17">
+      <!-- Top-Left Finder Pattern (7x7 @ 7.5px = 52.5) -->
+      <rect x="0" y="0" width="49" height="49" rx="5"/>
+      <rect x="7" y="7" width="35" height="35" rx="2.5" fill="#F8FAFC"/>
+      <rect x="14" y="14" width="21" height="21" rx="2"/>
+      <!-- Top-Right Finder Pattern -->
+      <rect x="111" y="0" width="49" height="49" rx="5"/>
+      <rect x="118" y="7" width="35" height="35" rx="2.5" fill="#F8FAFC"/>
+      <rect x="125" y="14" width="21" height="21" rx="2"/>
+      <!-- Bottom-Left Finder Pattern -->
+      <rect x="0" y="111" width="49" height="49" rx="5"/>
+      <rect x="7" y="118" width="35" height="35" rx="2.5" fill="#F8FAFC"/>
+      <rect x="14" y="125" width="21" height="21" rx="2"/>
+      <!-- Bottom-Right Alignment Pattern -->
+      <rect x="114" y="114" width="33" height="33" rx="3"/>
+      <rect x="121" y="121" width="19" height="19" rx="1.5" fill="#F8FAFC"/>
+      <rect x="127" y="127" width="7" height="7" rx="1"/>
+      <!-- Clean geometric data modules -->
+      <rect x="60" y="6" width="8" height="8" rx="1.5"/>
+      <rect x="74" y="6" width="14" height="8" rx="1.5"/>
+      <rect x="94" y="6" width="8" height="15" rx="1.5"/>
+      <rect x="60" y="20" width="15" height="8" rx="1.5"/>
+      <rect x="81" y="20" width="8" height="15" rx="1.5"/>
+      <rect x="60" y="34" width="8" height="15" rx="1.5"/>
+      <rect x="74" y="41" width="22" height="8" rx="1.5"/>
+      <rect x="6" y="60" width="15" height="8" rx="1.5"/>
+      <rect x="28" y="60" width="8" height="15" rx="1.5"/>
+      <rect x="42" y="60" width="22" height="8" rx="1.5"/>
+      <rect x="71" y="60" width="15" height="15" rx="2" fill="#4F46E5"/>
+      <rect x="93" y="60" width="8" height="8" rx="1.5"/>
+      <rect x="108" y="60" width="15" height="8" rx="1.5"/>
+      <rect x="130" y="60" width="22" height="8" rx="1.5"/>
+      <rect x="6" y="75" width="8" height="22" rx="1.5"/>
+      <rect x="21" y="82" width="15" height="8" rx="1.5"/>
+      <rect x="43" y="75" width="8" height="15" rx="1.5"/>
+      <rect x="57" y="82" width="22" height="8" rx="1.5"/>
+      <rect x="86" y="75" width="15" height="8" rx="1.5"/>
+      <rect x="108" y="75" width="8" height="22" rx="1.5"/>
+      <rect x="123" y="82" width="15" height="8" rx="1.5"/>
+      <rect x="145" y="75" width="14" height="15" rx="1.5"/>
+      <rect x="21" y="96" width="22" height="8" rx="1.5"/>
+      <rect x="50" y="96" width="8" height="15" rx="1.5"/>
+      <rect x="65" y="96" width="22" height="8" rx="1.5"/>
+      <rect x="94" y="96" width="8" height="22" rx="1.5"/>
+      <rect x="123" y="96" width="22" height="8" rx="1.5"/>
+      <rect x="60" y="114" width="15" height="8" rx="1.5"/>
+      <rect x="81" y="114" width="8" height="15" rx="1.5"/>
+      <rect x="60" y="129" width="8" height="22" rx="1.5"/>
+      <rect x="74" y="136" width="22" height="8" rx="1.5"/>
+      <rect x="60" y="152" width="28" height="8" rx="1.5"/>
+      <rect x="96" y="145" width="12" height="15" rx="1.5"/>
+      <rect x="151" y="114" width="8" height="22" rx="1.5"/>
+      <rect x="151" y="144" width="8" height="16" rx="1.5"/>
+    </g>
+
+    <!-- Manual Code Footer -->
+    <rect x="28" y="294" width="222" height="40" rx="10" fill="#0B0F17" stroke="#293449" stroke-width="1"/>
+    <text x="139" y="319" text-anchor="middle" fill="#F59E0B" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="16" font-weight="700" letter-spacing="2.8">K7M2-9P4Q</text>
+  </g>
+
+  <!-- Connection Pulse Beam from QR Card to Android Phone -->
+  <path d="M 960 278 C 992 278, 992 232, 1018 232" fill="none" stroke="#10B981" stroke-width="2.5" stroke-dasharray="6 5" stroke-opacity="0.8"/>
+  <circle cx="960" cy="278" r="4.5" fill="#10B981"/>
+  <circle cx="1018" cy="232" r="4.5" fill="#10B981"/>
+
+  <!-- Front Device: Android Mission Control Phone -->
+  <g transform="translate(928, 92)" filter="url(#cardShadow)">
+    <!-- Outer Bezel -->
+    <rect x="0" y="0" width="286" height="492" rx="34" fill="#0A0D14" stroke="url(#phoneBorder)" stroke-width="2.2"/>
+    <!-- Inner Screen -->
+    <rect x="10" y="10" width="266" height="472" rx="25" fill="#0E121B"/>
+    <!-- Camera Punch Hole -->
+    <circle cx="143" cy="24" r="5" fill="#05070B" stroke="#1E293B" stroke-width="1"/>
+
+    <!-- Android Top App Bar -->
+    <text x="26" y="54" fill="#F8FAFC" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" font-weight="800">Sessions &amp; Swarms</text>
+    <rect x="190" y="39" width="72" height="22" rx="11" fill="#064E3B" fill-opacity="0.7" stroke="#10B981" stroke-opacity="0.55" stroke-width="1"/>
+    <circle cx="203" cy="50" r="3.5" fill="#34D399"/>
+    <text x="212" y="54" fill="#A7F3D0" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" font-weight="700">LIVE SSE</text>
+
+    <!-- 3-Second "Right Now" Pulse Hero -->
+    <g transform="translate(22, 74)">
+      <rect x="0" y="0" width="76" height="52" rx="12" fill="#131B29" stroke="#10B981" stroke-opacity="0.4" stroke-width="1"/>
+      <text x="12" y="25" fill="#34D399" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="18" font-weight="800">2</text>
+      <text x="12" y="42" fill="#94A3B8" font-family="'Inter', sans-serif" font-size="10.5" font-weight="600">Running</text>
+
+      <rect x="83" y="0" width="76" height="52" rx="12" fill="#131B29" stroke="#6366F1" stroke-opacity="0.5" stroke-width="1"/>
+      <text x="95" y="25" fill="#818CF8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="18" font-weight="800">1</text>
+      <text x="95" y="42" fill="#94A3B8" font-family="'Inter', sans-serif" font-size="10.5" font-weight="600">Swarm</text>
+
+      <rect x="166" y="0" width="76" height="52" rx="12" fill="#131B29" stroke="#F59E0B" stroke-opacity="0.45" stroke-width="1"/>
+      <text x="178" y="25" fill="#FBBF24" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="18" font-weight="800">6</text>
+      <text x="178" y="42" fill="#94A3B8" font-family="'Inter', sans-serif" font-size="10.5" font-weight="600">MCPs</text>
+    </g>
+
+    <!-- Active Swarm Mission Control Card -->
+    <g transform="translate(22, 138)">
+      <rect x="0" y="0" width="242" height="126" rx="14" fill="#151C2C" stroke="#2D3A55" stroke-width="1"/>
+      <rect x="12" y="12" width="66" height="18" rx="9" fill="#312E81"/>
+      <text x="45" y="24" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9" font-weight="700">SWARM #16</text>
+      <text x="230" y="24" text-anchor="end" fill="#34D399" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" font-weight="700">3 working</text>
+
+      <text x="12" y="48" fill="#F8FAFC" font-family="'Inter', sans-serif" font-size="12.5" font-weight="700">Antigravity Mobile Release</text>
+
+      <!-- Worker Chips -->
+      <rect x="12" y="59" width="72" height="22" rx="11" fill="#064E3B" fill-opacity="0.6"/>
+      <circle cx="22" cy="70" r="3" fill="#34D399"/>
+      <text x="30" y="73.5" fill="#D1FAE5" font-family="'JetBrains Mono', monospace" font-size="9.5" font-weight="600">architect</text>
+
+      <rect x="89" y="59" width="66" height="22" rx="11" fill="#431407" fill-opacity="0.75"/>
+      <circle cx="99" cy="70" r="3" fill="#FB923C"/>
+      <text x="107" y="73.5" fill="#FFEDD5" font-family="'JetBrains Mono', monospace" font-size="9.5" font-weight="600">android</text>
+
+      <rect x="160" y="59" width="70" height="22" rx="11" fill="#1E293B"/>
+      <circle cx="170" cy="70" r="3" fill="#818CF8"/>
+      <text x="178" y="73.5" fill="#CBD5E1" font-family="'JetBrains Mono', monospace" font-size="9.5" font-weight="600">verifier</text>
+
+      <!-- Board Message Line -->
+      <rect x="12" y="90" width="218" height="24" rx="8" fill="#0C1018"/>
+      <text x="20" y="106" fill="#818CF8" font-family="'JetBrains Mono', monospace" font-size="9.5" font-weight="700">@verifier</text>
+      <text x="74" y="106" fill="#CBD5E1" font-family="'Inter', sans-serif" font-size="9.5">Gzip + ETag live (&lt;15ms)</text>
+    </g>
+
+    <!-- Live Session Transcript Card -->
+    <g transform="translate(22, 276)">
+      <rect x="0" y="0" width="242" height="104" rx="14" fill="#131926" stroke="#253046" stroke-width="1"/>
+      <circle cx="20" cy="20" r="4" fill="#10B981"/>
+      <text x="31" y="24" fill="#F8FAFC" font-family="'Inter', sans-serif" font-size="12" font-weight="700">Fix auth rate-limiter</text>
+      <text x="230" y="24" text-anchor="end" fill="#64748B" font-family="'JetBrains Mono', monospace" font-size="9.5">2m ago</text>
+
+      <!-- Collapsible Tool Call Pill -->
+      <rect x="12" y="34" width="166" height="22" rx="7" fill="#0B0F17" stroke="#2D3A52" stroke-width="1"/>
+      <text x="20" y="48.5" fill="#F59E0B" font-family="'JetBrains Mono', monospace" font-size="9.5" font-weight="700">▶ run_command</text>
+      <text x="106" y="48.5" fill="#94A3B8" font-family="'JetBrains Mono', monospace" font-size="9.5">npm test</text>
+
+      <!-- Quick Prompt Chips -->
+      <rect x="12" y="66" width="60" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <text x="42" y="81.5" text-anchor="middle" fill="#E2E8F0" font-family="'Inter', sans-serif" font-size="10" font-weight="600">Status?</text>
+
+      <rect x="78" y="66" width="72" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <text x="114" y="81.5" text-anchor="middle" fill="#E2E8F0" font-family="'Inter', sans-serif" font-size="10" font-weight="600">Run tests</text>
+
+      <rect x="156" y="66" width="74" height="24" rx="12" fill="#312E81" stroke="#6366F1" stroke-opacity="0.7" stroke-width="1"/>
+      <text x="193" y="81.5" text-anchor="middle" fill="#E0E7FF" font-family="'Inter', sans-serif" font-size="10" font-weight="700">Continue ↗</text>
+    </g>
+
+    <!-- Bottom Prompt Input Bar -->
+    <g transform="translate(22, 392)">
+      <rect x="0" y="0" width="242" height="32" rx="16" fill="#0B0F17" stroke="#2D3B55" stroke-width="1"/>
+      <text x="14" y="20" fill="#64748B" font-family="'Inter', sans-serif" font-size="10.5">Send prompt to Antigravity…</text>
+      <circle cx="226" cy="16" r="11" fill="#6366F1"/>
+      <path d="M 222 16 L 230 16 M 226.5 12.5 L 230 16 L 226.5 19.5" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Android Bottom Navigation Bar -->
+    <g transform="translate(10, 434)">
+      <line x1="0" y1="0" x2="266" y2="0" stroke="#1E293B" stroke-width="1"/>
+      <text x="32" y="27" text-anchor="middle" fill="#818CF8" font-family="'Inter', sans-serif" font-size="9.5" font-weight="700">Sessions</text>
+      <text x="86" y="27" text-anchor="middle" fill="#94A3B8" font-family="'Inter', sans-serif" font-size="9.5" font-weight="600">Swarms</text>
+      <text x="136" y="27" text-anchor="middle" fill="#94A3B8" font-family="'Inter', sans-serif" font-size="9.5" font-weight="600">Agents</text>
+      <text x="186" y="27" text-anchor="middle" fill="#94A3B8" font-family="'Inter', sans-serif" font-size="9.5" font-weight="600">Control</text>
+      <text x="236" y="27" text-anchor="middle" fill="#94A3B8" font-family="'Inter', sans-serif" font-size="9.5" font-weight="600">Alerts</text>
+      <rect x="103" y="38" width="60" height="3.5" rx="2" fill="#475569"/>
+    </g>
+  </g>
+</svg>

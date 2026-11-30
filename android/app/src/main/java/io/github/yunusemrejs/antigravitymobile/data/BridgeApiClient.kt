@@ -1,0 +1,504 @@
+package io.github.yunusemrejs.antigravitymobile.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import okhttp3.ConnectionPool
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.sse.EventSource
+import okhttp3.sse.EventSourceListener
+import okhttp3.sse.EventSources
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+class UnauthorizedBridgeException(message: String = "Device token expired or revoked") :
+    IOException(message)
+
+class BridgeHttpException(val statusCode: Int, message: String) : IOException(message)
+
+enum class StreamConnectionState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    RECONNECTING,
+}
+
+/**
+ * OkHttp3 REST + Server-Sent Events (SSE) client for the Antigravity Mobile Bridge (`/api/v1/...`).
+ *
+ * Security invariants:
+ * - Runtime [TransportSecurityInterceptor] rejects cleartext `http://` to any non-RFC1918 / non-loopback host.
+ * - Authenticated requests send `Authorization: Bearer <token>` exclusively via HTTP headers.
+ * - `DELETE /api/v1/sessions/:id` explicitly sends `X-Confirm-Delete: true`.
+ */
+class BridgeApiClient(
+    private val json: kotlinx.serialization.json.Json = BridgeJson,
+) {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private val transportSecurityInterceptor = Interceptor { chain ->
+        val request = chain.request()
+        val url = request.url
+        if (url.scheme.equals("http", ignoreCase = true) &&
+            !PairingUriParser.isCleartextAllowedHost(url.host)
+        ) {
+            throw IOException(
+                "Blocked cleartext HTTP request to public host '${url.host}'; HTTPS is required"
+            )
+        }
+        chain.proceed(request)
+    }
+
+    private data class CachedEtagEntry(
+        val etag: String,
+        val body: String,
+    )
+
+    private val etagCache = ConcurrentHashMap<String, CachedEtagEntry>()
+
+    // OkHttp transparently negotiates and decompresses `Accept-Encoding: gzip` when the header
+    // is not overridden manually, while ConnectionPool reuses warm TLS/TCP sockets.
+    private val restClient: OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(transportSecurityInterceptor)
+        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val sseClient: OkHttpClient = restClient.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    fun clearHttpCache() {
+        etagCache.clear()
+    }
+
+    // -----------------------------------------------------------------------
+    // Public Endpoints
+    // -----------------------------------------------------------------------
+
+    suspend fun getHealth(baseUrl: String): Result<HealthResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = baseUrl,
+            path = "/api/v1/health",
+            token = null,
+        )
+
+    suspend fun exchangePairingCode(
+        baseUrl: String,
+        code: String,
+        deviceName: String,
+        platform: String = "android-native",
+    ): Result<PairExchangeResponse> =
+        executeJson(
+            method = "POST",
+            baseUrl = baseUrl,
+            path = "/api/v1/pair/exchange",
+            token = null,
+            bodyJson = json.encodeToString(
+                PairExchangeRequest(
+                    code = code,
+                    deviceName = deviceName,
+                    platform = platform,
+                )
+            ),
+        )
+
+    // -----------------------------------------------------------------------
+    // Authenticated Dashboard & Sessions
+    // -----------------------------------------------------------------------
+
+    suspend fun getOverview(credentials: StoredCredentials): Result<Overview> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/overview",
+            token = credentials.token,
+        )
+
+    suspend fun listSessions(
+        credentials: StoredCredentials,
+        limit: Int = 50,
+        includeArchived: Boolean = true,
+        status: String? = null,
+        query: String? = null,
+        projectId: String? = null,
+        project: String? = null,
+    ): Result<SessionsResponse> {
+        val params = buildMap {
+            put("limit", limit.coerceIn(1, 120).toString())
+            put("includeArchived", includeArchived.toString())
+            if (!status.isNullOrBlank() && status != "all") put("status", status)
+            if (!query.isNullOrBlank()) put("q", query.trim())
+            if (!projectId.isNullOrBlank() && !projectId.contains('/') && !projectId.contains('\\')) {
+                put("projectId", projectId)
+            }
+            if (!project.isNullOrBlank()) {
+                put("project", project.trim())
+            }
+        }
+        return executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/sessions",
+            queryParams = params,
+            token = credentials.token,
+        )
+    }
+
+    suspend fun createSession(
+        credentials: StoredCredentials,
+        request: CreateSessionRequest,
+    ): Result<SessionMutationResponse> =
+        executeJson(
+            method = "POST",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/sessions",
+            token = credentials.token,
+            bodyJson = json.encodeToString(request),
+        )
+
+    suspend fun getSessionDetail(
+        credentials: StoredCredentials,
+        sessionId: String,
+        maxEvents: Int = 120,
+    ): Result<SessionDetailResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/sessions/${encodeSegment(sessionId)}",
+            queryParams = mapOf("maxEvents" to maxEvents.toString()),
+            token = credentials.token,
+        )
+
+    suspend fun updateSession(
+        credentials: StoredCredentials,
+        sessionId: String,
+        patch: UpdateSessionRequest,
+    ): Result<SessionMutationResponse> =
+        executeJson(
+            method = "PATCH",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/sessions/${encodeSegment(sessionId)}",
+            token = credentials.token,
+            bodyJson = json.encodeToString(patch),
+        )
+
+    suspend fun deleteSession(
+        credentials: StoredCredentials,
+        sessionId: String,
+    ): Result<DeleteSessionResponse> =
+        executeJson(
+            method = "DELETE",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/sessions/${encodeSegment(sessionId)}",
+            token = credentials.token,
+            extraHeaders = mapOf("X-Confirm-Delete" to "true"),
+        )
+
+    suspend fun sendSessionPrompt(
+        credentials: StoredCredentials,
+        sessionId: String,
+        prompt: String,
+        model: String? = null,
+    ): Result<SendPromptResponse> =
+        executeJson(
+            method = "POST",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/sessions/${encodeSegment(sessionId)}/prompt",
+            token = credentials.token,
+            bodyJson = json.encodeToString(SendPromptRequest(prompt = prompt, model = model)),
+        )
+
+    // -----------------------------------------------------------------------
+    // Swarms
+    // -----------------------------------------------------------------------
+
+    suspend fun listSwarms(
+        credentials: StoredCredentials,
+        limit: Int = 30,
+    ): Result<SwarmsResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/swarms",
+            queryParams = mapOf("limit" to limit.toString()),
+            token = credentials.token,
+        )
+
+    suspend fun getSwarmDetail(
+        credentials: StoredCredentials,
+        swarmId: String,
+        since: Int = 0,
+        limit: Int = 120,
+    ): Result<SwarmDetailResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/swarms/${encodeSegment(swarmId)}",
+            queryParams = mapOf(
+                "since" to since.toString(),
+                "limit" to limit.toString(),
+            ),
+            token = credentials.token,
+        )
+
+    suspend fun postSwarmMessage(
+        credentials: StoredCredentials,
+        swarmId: String,
+        text: String,
+        target: String = "coordinator",
+        dispatchConversation: Boolean = true,
+    ): Result<PostSwarmMessageResponse> =
+        executeJson(
+            method = "POST",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/swarms/${encodeSegment(swarmId)}/message",
+            token = credentials.token,
+            bodyJson = json.encodeToString(
+                PostSwarmMessageRequest(
+                    text = text,
+                    target = target,
+                    dispatchConversation = dispatchConversation,
+                )
+            ),
+        )
+
+    // -----------------------------------------------------------------------
+    // Projects, Agents, Plugins, MCP, Devices, Alerts
+    // -----------------------------------------------------------------------
+
+    suspend fun listProjects(
+        credentials: StoredCredentials,
+        refresh: Boolean = false,
+    ): Result<ProjectsResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/projects",
+            queryParams = if (refresh) mapOf("refresh" to "true") else emptyMap(),
+            token = credentials.token,
+        )
+
+    suspend fun listAgents(credentials: StoredCredentials): Result<AgentsResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/agents",
+            token = credentials.token,
+        )
+
+    suspend fun listPlugins(credentials: StoredCredentials): Result<PluginsResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/plugins",
+            token = credentials.token,
+        )
+
+    suspend fun listMcpServers(credentials: StoredCredentials): Result<McpServersResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/mcp",
+            token = credentials.token,
+        )
+
+    suspend fun refreshMcpServers(
+        credentials: StoredCredentials,
+        serverName: String? = null,
+    ): Result<McpServersResponse> =
+        executeJson(
+            method = "POST",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/mcp/refresh",
+            token = credentials.token,
+            bodyJson = json.encodeToString(McpRefreshRequest(serverName = serverName)),
+        )
+
+    suspend fun listDevices(credentials: StoredCredentials): Result<DevicesResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/devices",
+            token = credentials.token,
+        )
+
+    suspend fun revokeDevice(
+        credentials: StoredCredentials,
+        deviceId: String,
+    ): Result<RevokeDeviceResponse> =
+        executeJson(
+            method = "DELETE",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/devices/${encodeSegment(deviceId)}",
+            token = credentials.token,
+        )
+
+    suspend fun listAlerts(
+        credentials: StoredCredentials,
+        limit: Int = 80,
+    ): Result<AlertsResponse> =
+        executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/alerts",
+            queryParams = mapOf("limit" to limit.coerceIn(1, 200).toString()),
+            token = credentials.token,
+        )
+
+    // -----------------------------------------------------------------------
+    // Real-Time SSE EventSource (`/api/v1/stream`)
+    // -----------------------------------------------------------------------
+
+    fun openEventStream(
+        credentials: StoredCredentials,
+        onOpen: () -> Unit,
+        onEvent: (SseEvent) -> Unit,
+        onFailure: (Throwable?, Int?) -> Unit,
+        onClosed: () -> Unit,
+    ): EventSource {
+        val streamUrl = buildUrl(credentials.baseUrl, "/api/v1/stream", emptyMap())
+        val request = Request.Builder()
+            .url(streamUrl)
+            .header("Authorization", "Bearer ${credentials.token}")
+            .header("Accept", "text/event-stream")
+            .header("Cache-Control", "no-cache")
+            .build()
+
+        val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                onOpen()
+            }
+
+            override fun onEvent(
+                eventSource: EventSource,
+                id: String?,
+                type: String?,
+                data: String,
+            ) {
+                if (data.isBlank()) return
+                SseEvent.decode(type, data, json).onSuccess(onEvent)
+            }
+
+            override fun onClosed(eventSource: EventSource) {
+                onClosed()
+            }
+
+            override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                onFailure(t, response?.code)
+            }
+        }
+
+        return EventSources.createFactory(sseClient).newEventSource(request, listener)
+    }
+
+    // -----------------------------------------------------------------------
+    // Internal HTTP Execution
+    // -----------------------------------------------------------------------
+
+    private suspend inline fun <reified T> executeJson(
+        method: String,
+        baseUrl: String,
+        path: String,
+        token: String?,
+        queryParams: Map<String, String> = emptyMap(),
+        bodyJson: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Result<T> = withContext(Dispatchers.IO) {
+        runCatching {
+            val normalizedBase = PairingUriParser.normalizeBaseUrl(baseUrl).getOrThrow()
+            val url = buildUrl(normalizedBase, path, queryParams)
+            val requestBody = when {
+                bodyJson != null -> bodyJson.toRequestBody(jsonMediaType)
+                method == "POST" || method == "PATCH" || method == "PUT" -> "{}".toRequestBody(jsonMediaType)
+                else -> null
+            }
+
+            val builder = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .method(method, requestBody)
+
+            if (!token.isNullOrBlank()) {
+                builder.header("Authorization", "Bearer $token")
+            }
+            val cachedEntry = if (method == "GET") etagCache[url] else null
+            if (cachedEntry != null) {
+                builder.header("If-None-Match", cachedEntry.etag)
+            }
+            for ((k, v) in extraHeaders) {
+                builder.header(k, v)
+            }
+
+            if (method != "GET") {
+                etagCache.clear()
+            }
+
+            restClient.newCall(builder.build()).execute().use { response ->
+                if (response.code == 304 && cachedEntry != null) {
+                    return@use json.decodeFromString<T>(cachedEntry.body)
+                }
+                val rawBody = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    etagCache.clear()
+                    val serverMsg = parseErrorMessage(rawBody)
+                    throw UnauthorizedBridgeException(serverMsg ?: "Unauthorized (HTTP 401)")
+                }
+                if (!response.isSuccessful) {
+                    val serverMsg = parseErrorMessage(rawBody)
+                    throw BridgeHttpException(
+                        response.code,
+                        serverMsg ?: "Bridge request failed (HTTP ${response.code})",
+                    )
+                }
+                if (method == "GET") {
+                    val responseEtag = response.header("ETag")
+                    if (!responseEtag.isNullOrBlank() && rawBody.isNotBlank()) {
+                        if (etagCache.size > 48) etagCache.clear()
+                        etagCache[url] = CachedEtagEntry(responseEtag, rawBody)
+                    }
+                }
+                json.decodeFromString<T>(rawBody)
+            }
+        }
+    }
+
+    private fun parseErrorMessage(rawBody: String): String? {
+        if (rawBody.isBlank()) return null
+        return runCatching {
+            val err = json.decodeFromString<ApiErrorResponse>(rawBody)
+            err.error ?: err.message
+        }.getOrNull()
+    }
+
+    private fun buildUrl(
+        baseUrl: String,
+        path: String,
+        queryParams: Map<String, String>,
+    ): String {
+        val cleanBase = baseUrl.trimEnd('/')
+        val cleanPath = if (path.startsWith("/")) path else "/$path"
+        val httpUrl = "$cleanBase$cleanPath".toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid bridge endpoint URL: $cleanBase$cleanPath")
+        if (queryParams.isEmpty()) return httpUrl.toString()
+        val builder = httpUrl.newBuilder()
+        for ((key, value) in queryParams) {
+            builder.addQueryParameter(key, value)
+        }
+        return builder.build().toString()
+    }
+
+    private fun encodeSegment(value: String): String =
+        java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+}

@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Validate & Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Enforce SKILL.md line budget (< 200 lines)
+        run: |
+          LINES=$(wc -l < skills/antigravity-mobile/SKILL.md)
+          echo "skills/antigravity-mobile/SKILL.md: ${LINES} lines"
+          if [ "${LINES}" -ge 200 ]; then
+            echo "::error::skills/antigravity-mobile/SKILL.md must be strictly under 200 lines (got ${LINES})"
+            exit 1
+          fi
+
+      - name: Validate plugin manifests, skills, hooks, and assets
+        run: npm run validate
+
+      - name: Run zero-dependency Node.js test suite
+        run: npm test
+
+      - name: Dry-run universal CLI installer across all 9 harnesses
+        run: node bin/cli.mjs install --target all --scope project --dry-run
+
+      - name: Dry-run npm package tarball
+        run: npm pack --dry-run

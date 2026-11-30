@@ -1,0 +1,18 @@
+{
+  "antigravity-mobile-lifecycle": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh ./bin/agm-node ./hooks/session-start.mjs",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh ./bin/agm-node ./hooks/stop.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

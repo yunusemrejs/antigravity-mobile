@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#171717" id="meta-theme-color">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="Zero-install mobile PWA for Antigravity chats, projects, swarms, agents, plugins, and MCP servers.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Antigravity">
+  <title>Antigravity Mobile</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon-192.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app-root" class="app-root">
+    <!-- ==================== PAIRING / ONBOARDING VIEW ==================== -->
+    <section id="view-pair" class="pair-view" aria-label="Pair with Antigravity Bridge">
+      <header class="pair-topbar">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
+              <path d="M16 5.5L25.2 24.4C25.6 25.2 25 26 24.1 26H20C19.4 26 18.9 25.7 18.6 25.1L16 19.6L13.4 25.1C13.1 25.7 12.6 26 12 26H7.9C7 26 6.4 25.2 6.8 24.4L16 5.5Z" fill="currentColor"/>
+              <circle cx="16" cy="15.2" r="2.2" fill="#10b981"/>
+            </svg>
+          </span>
+          <span class="brand-name">Antigravity</span>
+        </div>
+        <button type="button" id="btn-pair-theme" class="icon-btn" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+      </header>
+
+      <div class="pair-container">
+        <div class="pair-hero">
+          <div class="ag-mark ag-mark-lg" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
+              <rect width="48" height="48" rx="14" class="ag-mark-bg"/>
+              <path d="M24 10.5L36.2 35.5C36.7 36.5 36 37.6 34.8 37.6H29.4C28.6 37.6 27.9 37.1 27.5 36.4L24 29L20.5 36.4C20.1 37.1 19.4 37.6 18.6 37.6H13.2C12 37.6 11.3 36.5 11.8 35.5L24 10.5Z" fill="currentColor"/>
+              <circle cx="24" cy="23.2" r="3" fill="#10b981"/>
+            </svg>
+          </div>
+          <h1 class="pair-title">Connect to Desktop</h1>
+          <p class="pair-subtitle">Scan the QR code in your Antigravity Side Pane or enter a single-use pairing code.</p>
+        </div>
+
+        <div id="pair-auto-card" class="pair-auto-card" hidden>
+          <div class="pair-auto-head">
+            <span class="status-dot dot-live"></span>
+            <div class="pair-auto-copy">
+              <div id="pair-auto-title" class="pair-auto-title">Pairing automatically…</div>
+              <div id="pair-auto-meta" class="pair-auto-meta mono"></div>
+            </div>
+          </div>
+          <div id="pair-auto-error" class="callout callout-error" hidden></div>
+        </div>
+
+        <div class="pair-card">
+          <button type="button" id="btn-open-scanner" class="btn btn-primary btn-lg btn-block btn-pill">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="3" height="3"/><rect x="14" y="7" width="3" height="3"/><rect x="7" y="14" width="3" height="3"/><path d="M14 14h3v3h-3z"/></svg>
+            <span>Scan Desktop QR</span>
+          </button>
+          <p id="scanner-hint" class="pair-hint">Instant zero-install pairing over local Wi-Fi or Tunnel.</p>
+
+          <div class="divider"><span>or enter code manually</span></div>
+
+          <form id="form-manual-pair" class="stack-md" novalidate>
+            <div class="field">
+              <label for="input-bridge-url" class="field-label">Bridge URL</label>
+              <input id="input-bridge-url" name="baseUrl" type="url" class="input mono" placeholder="https://your-host:18765" autocomplete="url" autocapitalize="off" spellcheck="false" required>
+            </div>
+
+            <div class="field">
+              <label for="input-pair-code" class="field-label">Pairing Code</label>
+              <input id="input-pair-code" name="code" type="text" class="input input-code mono" placeholder="XXXX-XXXX" maxlength="9" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required>
+            </div>
+
+            <div class="field">
+              <label for="input-device-name" class="field-label">Device Label</label>
+              <input id="input-device-name" name="deviceName" type="text" class="input" value="Android Web" maxlength="48" placeholder="Pixel 9 Pro">
+            </div>
+
+            <div id="pair-form-error" class="callout callout-error" hidden></div>
+
+            <button type="submit" id="btn-manual-pair" class="btn btn-secondary btn-lg btn-block btn-pill">
+              <span>Connect</span>
+            </button>
+          </form>
+        </div>
+
+        <p class="pair-footnote">
+          Single-use 5m code · Hashed 256-bit token · Local-first<br>
+          Independent open-source project (MIT). Not affiliated with Google LLC.
+        </p>
+      </div>
+    </section>
+
+    <!-- ==================== MAIN CONNECTED SHELL (CHAT-FIRST) ==================== -->
+    <div id="app-shell" class="app-shell" hidden>
+      <!-- Sidebar Backdrop Scrim -->
+      <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+      <!-- ChatGPT-Style Slide-Out Left Sidebar -->
+      <aside id="sidebar" class="sidebar" aria-label="Workspace navigation and chat history" aria-hidden="true">
+        <div class="sidebar-top">
+          <div class="sidebar-search-wrap">
+            <svg class="sidebar-search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="sidebar-search" type="search" class="sidebar-search-input" placeholder="Search chats &amp; projects" autocomplete="off">
+            <button type="button" id="btn-sidebar-search-clear" class="search-clear" aria-label="Clear search" hidden>&times;</button>
+          </div>
+          <button type="button" id="btn-sidebar-new-chat" class="icon-btn sidebar-compose-btn" aria-label="New chat" title="New chat">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg>
+          </button>
+        </div>
+
+        <div class="sidebar-scroll">
+          <!-- Workspace Quick Nav -->
+          <nav id="sidebar-nav" class="sidebar-nav" aria-label="Workspace sections">
+            <button type="button" class="sb-row sb-nav-row" data-nav-view="swarms">
+              <span class="sb-row-left">
+                <svg class="sb-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.8 7.2 6.2 15.8M13.2 7.2l4.6 8.6M7.5 18h9"/></svg>
+                <span class="sb-label">Swarms</span>
+              </span>
+              <span class="sb-row-right">
+                <span id="sb-swarms-dot" class="status-dot dot-live" hidden></span>
+                <span id="sb-swarms-count" class="sb-badge mono">0</span>
+              </span>
+            </button>
+
+            <button type="button" class="sb-row sb-nav-row" data-nav-view="agents">
+              <span class="sb-row-left">
+                <svg class="sb-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/></svg>
+                <span class="sb-label">Agents</span>
+              </span>
+              <span class="sb-row-right">
+                <span id="sb-agents-count" class="sb-badge mono">0</span>
+              </span>
+            </button>
+
+            <button type="button" class="sb-row sb-nav-row" data-nav-view="control">
+              <span class="sb-row-left">
+                <svg class="sb-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2"/></svg>
+                <span class="sb-label">Control &amp; MCP</span>
+              </span>
+              <span class="sb-row-right">
+                <span id="sb-mcp-ratio" class="sb-badge mono">—</span>
+              </span>
+            </button>
+          </nav>
+
+          <!-- Projects Section -->
+          <div class="sidebar-section">
+            <div class="sidebar-section-head">
+              <span class="sidebar-section-title">Projects</span>
+              <span id="sb-projects-count" class="sb-section-count mono">0</span>
+            </div>
+            <div id="sidebar-projects-list" class="sidebar-list"></div>
+          </div>
+
+          <!-- Chronological Chat History -->
+          <div class="sidebar-section">
+            <div id="sidebar-chats-list" class="sidebar-list"></div>
+          </div>
+        </div>
+
+        <!-- Sidebar Footer -->
+        <footer class="sidebar-footer">
+          <button type="button" id="sidebar-live-btn" class="sb-live-btn" title="Tap to sync bridge">
+            <span id="sb-live-dot" class="status-dot dot-amber"></span>
+            <span class="sb-live-text">
+              <span id="sb-host-name" class="sb-host-name">Antigravity</span>
+              <span class="sb-live-sep">·</span>
+              <span id="sb-live-label" class="sb-live-label">Syncing</span>
+            </span>
+          </button>
+          <div class="sb-footer-actions">
+            <button type="button" id="btn-sidebar-alerts" class="icon-btn icon-btn-sm icon-btn-badge" aria-label="Alerts" title="Alerts">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+              <span id="sb-alerts-dot" class="icon-dot-badge" hidden></span>
+            </button>
+            <button type="button" id="btn-sidebar-theme" class="icon-btn icon-btn-sm" aria-label="Toggle theme" title="Toggle theme">
+              <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            </button>
+          </div>
+        </footer>
+      </aside>
+
+      <!-- Main Stage Column -->
+      <div class="shell-main">
+        <!-- Minimalist 52px Top Bar -->
+        <header id="topbar" class="topbar">
+          <div class="topbar-left">
+            <button type="button" id="btn-open-sidebar" class="icon-btn hamburger-btn" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="8.5" x2="20" y2="8.5"/><line x1="4" y1="15.5" x2="14.5" y2="15.5"/></svg>
+              <span id="sidebar-status-dot" class="hamburger-dot" hidden></span>
+            </button>
+            <button type="button" id="btn-topbar-back" class="back-btn" aria-label="Back" hidden>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+              <span id="topbar-back-label" class="back-btn-label"></span>
+            </button>
+          </div>
+
+          <div class="topbar-center">
+            <button type="button" id="btn-model-picker" class="model-pill" aria-label="Choose model and view status">
+              <span class="model-pill-brand">Antigravity</span>
+              <span class="model-pill-sep">·</span>
+              <span id="topbar-model-label" class="model-pill-tier">Pro</span>
+              <svg class="model-pill-caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+
+            <div id="topbar-title-wrap" class="topbar-title-wrap" hidden>
+              <div id="topbar-title" class="topbar-title">Antigravity</div>
+              <div id="topbar-subtitle" class="topbar-subtitle" hidden></div>
+            </div>
+          </div>
+
+          <div class="topbar-right">
+            <button type="button" id="btn-new-chat" class="icon-btn" aria-label="New chat" title="New chat">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg>
+            </button>
+            <button type="button" id="btn-chat-overflow" class="icon-btn" aria-label="Chat options" title="Chat options" hidden>
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button type="button" id="btn-topbar-refresh" class="icon-btn" aria-label="Refresh" title="Refresh" hidden>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+            <button type="button" id="btn-alerts-read" class="text-action-btn" hidden>Mark read</button>
+          </div>
+        </header>
+
+        <!-- Primary Viewport Stage -->
+        <main id="main-stage" class="main-stage">
+          <!-- ===== VIEW 1: CHAT CANVAS (DEFAULT) ===== -->
+          <section id="view-chat" class="stage-view stage-view-flex" aria-label="Chat">
+            <!-- Empty "New Chat" Serene Canvas -->
+            <div id="chat-empty-canvas" class="empty-canvas">
+              <div class="empty-canvas-center">
+                <div class="ag-mark" aria-hidden="true">
+                  <svg viewBox="0 0 48 48" width="42" height="42" fill="none">
+                    <rect width="48" height="48" rx="14" class="ag-mark-bg"/>
+                    <path d="M24 10.5L36.2 35.5C36.7 36.5 36 37.6 34.8 37.6H29.4C28.6 37.6 27.9 37.1 27.5 36.4L24 29L20.5 36.4C20.1 37.1 19.4 37.6 18.6 37.6H13.2C12 37.6 11.3 36.5 11.8 35.5L24 10.5Z" fill="currentColor"/>
+                    <circle cx="24" cy="23.2" r="3" fill="#10b981"/>
+                  </svg>
+                </div>
+                <h1 class="empty-canvas-title">What are we building?</h1>
+                <div id="empty-live-meta" class="empty-live-meta" hidden></div>
+
+                <div class="starter-grid" role="group" aria-label="Starter prompts">
+                  <button type="button" class="starter-card" data-starter-prompt="Summarize my active Antigravity sessions, running agents, and recent workspace changes.">
+                    <span class="starter-title">Check status</span>
+                    <span class="starter-sub">Running sessions &amp; activity</span>
+                  </button>
+                  <button type="button" class="starter-card" data-starter-prompt="Run the project test suite and summarize any failures or regressions.">
+                    <span class="starter-title">Run tests</span>
+                    <span class="starter-sub">Verify build &amp; checks</span>
+                  </button>
+                  <button type="button" class="starter-card" data-starter-prompt="Inspect the current git status and summarize uncommitted diffs concisely.">
+                    <span class="starter-title">Review diff</span>
+                    <span class="starter-sub">Inspect workspace changes</span>
+                  </button>
+                  <button type="button" class="starter-card" data-starter-prompt="Continue our latest task and outline the immediate next steps.">
+                    <span class="starter-title">Continue work</span>
+                    <span class="starter-sub">Resume active thread</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Active Conversation Transcript -->
+            <div id="chat-active-pane" class="chat-active-pane" hidden>
+              <div id="detail-continuation-banner" class="continuation-caption" hidden></div>
+              <div class="transcript-wrap">
+                <div id="session-transcript" class="transcript-scroll" role="log" aria-live="polite"></div>
+                <button type="button" id="btn-session-bottom" class="jump-bottom-btn" aria-label="Scroll to bottom" hidden>
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Signature ChatGPT Floating Pill Composer -->
+            <form id="form-chat-composer" class="composer-wrap" novalidate>
+              <div id="composer-context-bar" class="composer-context-bar" hidden>
+                <span class="context-pill">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                  <span id="composer-project-label"></span>
+                  <button type="button" id="btn-clear-composer-project" class="context-pill-x" aria-label="Clear project">&times;</button>
+                </span>
+              </div>
+              <div class="composer-pill">
+                <button type="button" id="btn-composer-plus" class="composer-plus-btn" aria-label="Workspace, model, and quick prompts" title="Actions">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+                <textarea id="composer-input" class="composer-textarea" rows="1" placeholder="Message Antigravity" maxlength="16000" aria-label="Message Antigravity"></textarea>
+                <button type="submit" id="btn-send-prompt" class="send-btn" aria-label="Send message">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <!-- ===== VIEW 2: CHATGPT PROJECT WORKSPACE ===== -->
+          <section id="view-project" class="stage-view" aria-label="Project workspace" hidden>
+            <div class="view-scroll">
+              <div class="project-hero">
+                <div class="project-hero-row">
+                  <span class="project-folder-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                  </span>
+                  <div class="project-hero-copy">
+                    <h1 id="project-ws-title" class="project-hero-title">Project</h1>
+                    <div id="project-ws-meta" class="project-hero-meta"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Dedicated "New chat in <project>" Floating Pill Composer -->
+              <form id="form-project-composer" class="project-composer-form" novalidate>
+                <div class="composer-pill">
+                  <textarea id="project-composer-input" class="composer-textarea" rows="1" placeholder="New chat in this project…" maxlength="16000" aria-label="New chat in this project"></textarea>
+                  <button type="submit" id="btn-project-send" class="send-btn" aria-label="Start chat in project">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                  </button>
+                </div>
+              </form>
+
+              <div class="section-label-row">
+                <span class="section-label">Chats in project</span>
+                <span id="project-sessions-count" class="section-count mono">0</span>
+              </div>
+              <div id="project-sessions-list" class="clean-list"></div>
+            </div>
+          </section>
+
+          <!-- ===== VIEW 3: SWARMS MISSION CONTROL ===== -->
+          <section id="view-swarms" class="stage-view" aria-label="Swarms" hidden>
+            <div class="view-scroll">
+              <div class="section-label-row">
+                <span class="section-label">Multi-agent swarms</span>
+                <span id="swarms-count-pill" class="section-count mono">0</span>
+              </div>
+              <div id="swarms-list" class="clean-list"></div>
+            </div>
+          </section>
+
+          <!-- ===== VIEW 4: SWARM MULTI-AGENT ROOM ===== -->
+          <section id="view-swarm-room" class="stage-view stage-view-flex" aria-label="Swarm room" hidden>
+            <div id="detail-swarm-summary" class="swarm-room-header"></div>
+
+            <div class="transcript-wrap">
+              <div id="swarm-board" class="transcript-scroll"></div>
+              <button type="button" id="btn-swarm-bottom" class="jump-bottom-btn" aria-label="Scroll to latest post" hidden>
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+              </button>
+            </div>
+
+            <form id="form-swarm-message" class="composer-wrap" novalidate>
+              <div id="swarm-mention-chips" class="mention-strip" aria-label="Quick mentions"></div>
+              <div class="composer-pill">
+                <textarea id="swarm-message-input" class="composer-textarea" rows="1" placeholder="Message swarm (@coordinator…)" maxlength="6000" aria-label="Message swarm"></textarea>
+                <button type="submit" id="btn-send-swarm" class="send-btn" aria-label="Post to swarm">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <!-- ===== VIEW 5: LIVE AGENTS ===== -->
+          <section id="view-agents" class="stage-view" aria-label="Live agents" hidden>
+            <div class="view-scroll">
+              <div class="section-label-row">
+                <span class="section-label">Subagents &amp; workers</span>
+                <span id="agents-count-pill" class="section-count mono">0</span>
+              </div>
+              <div id="agents-list" class="clean-list"></div>
+            </div>
+          </section>
+
+          <!-- ===== VIEW 6: CONTROL & MCP SETTINGS ===== -->
+          <section id="view-control" class="stage-view" aria-label="Control and MCP Settings" hidden>
+            <div class="view-scroll settings-scroll">
+              <!-- Appearance & Notifications -->
+              <div class="settings-section">
+                <div class="settings-section-head">
+                  <span class="settings-section-title">Appearance &amp; Alerts</span>
+                </div>
+                <div class="settings-group">
+                  <div class="settings-row">
+                    <div class="settings-row-copy">
+                      <div class="settings-label">Color Theme</div>
+                      <div class="settings-sub">Warm Charcoal or Daylight</div>
+                    </div>
+                    <div class="theme-switch" role="group" aria-label="Color theme">
+                      <button type="button" class="theme-opt" data-set-theme="dark">Dark</button>
+                      <button type="button" class="theme-opt" data-set-theme="light">Light</button>
+                    </div>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy">
+                      <div class="settings-label">Push Notifications</div>
+                      <div id="notif-status-text" class="settings-sub">Notify when runs finish.</div>
+                    </div>
+                    <button type="button" id="btn-enable-notifs" class="btn btn-secondary btn-sm btn-pill">Enable</button>
+                  </div>
+                  <button type="button" id="btn-settings-alerts" class="settings-row settings-row-tap">
+                    <div class="settings-row-copy">
+                      <div class="settings-label">Alerts Log</div>
+                      <div class="settings-sub">Real-time completions &amp; bridge pings</div>
+                    </div>
+                    <div class="settings-row-right">
+                      <span id="settings-alerts-count" class="sb-badge mono">0</span>
+                      <span class="row-chevron" aria-hidden="true">›</span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <!-- MCP Servers -->
+              <div class="settings-section">
+                <div class="settings-section-head">
+                  <span class="settings-section-title">MCP Servers</span>
+                  <button type="button" id="btn-mcp-refresh" class="settings-head-action">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                    <span>Refresh</span>
+                  </button>
+                </div>
+                <div id="mcp-list" class="settings-group"></div>
+              </div>
+
+              <!-- Plugins & Skills -->
+              <div class="settings-section">
+                <div class="settings-section-head">
+                  <span class="settings-section-title">Plugins &amp; Skills</span>
+                  <span id="plugins-count-pill" class="section-count mono">0</span>
+                </div>
+                <div id="plugins-list" class="settings-group"></div>
+              </div>
+
+              <!-- Paired Devices -->
+              <div class="settings-section">
+                <div class="settings-section-head">
+                  <span class="settings-section-title">Paired Devices</span>
+                  <span id="devices-count-pill" class="section-count mono">0/3</span>
+                </div>
+                <div id="devices-list" class="settings-group"></div>
+              </div>
+
+              <!-- Bridge Diagnostics -->
+              <div class="settings-section">
+                <div class="settings-section-head">
+                  <span class="settings-section-title">Bridge &amp; Diagnostics</span>
+                  <div class="settings-head-actions">
+                    <button type="button" id="btn-check-health" class="settings-head-action">Health</button>
+                    <button type="button" id="btn-refresh-now" class="settings-head-action">Sync now</button>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="diag-row"><span class="diag-k">Host</span><span id="diag-host" class="diag-v mono">—</span></div>
+                  <div class="diag-row"><span class="diag-k">Bridge</span><span id="diag-url" class="diag-v mono">—</span></div>
+                  <div class="diag-row"><span class="diag-k">Antigravity LS</span><span id="diag-ls" class="diag-v mono">—</span></div>
+                  <div class="diag-row"><span class="diag-k">Health</span><span id="diag-health" class="diag-v mono">—</span></div>
+                  <div class="diag-row"><span class="diag-k">Device</span><span id="diag-device" class="diag-v mono">—</span></div>
+                  <div class="diag-row"><span class="diag-k">Stream</span><span id="diag-sse" class="diag-v mono">—</span></div>
+                  <div class="diag-row"><span class="diag-k">Last Sync</span><span id="diag-sync" class="diag-v mono">—</span></div>
+                </div>
+              </div>
+
+              <!-- Account / Unpair -->
+              <div class="settings-section">
+                <div class="settings-group">
+                  <button type="button" id="btn-unpair" class="settings-row settings-row-tap settings-row-danger">
+                    <span class="settings-label">Unpair &amp; Sign Out</span>
+                  </button>
+                </div>
+              </div>
+
+              <p class="legal-notice">
+                Independent open-source project (MIT). Not affiliated with Google LLC. 100% local-first with zero third-party fonts, CDNs, cookies, or trackers.
+              </p>
+            </div>
+          </section>
+
+          <!-- ===== VIEW 7: ALERTS LOG ===== -->
+          <section id="view-alerts" class="stage-view" aria-label="Alerts log" hidden>
+            <div class="view-scroll">
+              <div id="alerts-list" class="clean-list"></div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- ==================== SHEET: MODEL PICKER & LIVE STATUS ==================== -->
+    <div id="modal-model-sheet" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="model-sheet-title" hidden>
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <h2 id="model-sheet-title" class="sheet-title">Model &amp; Connection</h2>
+          <button type="button" class="icon-btn icon-btn-sm" data-close-modal="modal-model-sheet" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="sheet-options" id="model-sheet-options">
+          <button type="button" class="sheet-option" data-pick-model="pro">
+            <div class="sheet-option-copy">
+              <div class="sheet-option-title">Antigravity Pro</div>
+              <div class="sheet-option-sub">Deep reasoning, architecture &amp; complex code</div>
+            </div>
+            <span class="sheet-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="sheet-option" data-pick-model="flash">
+            <div class="sheet-option-copy">
+              <div class="sheet-option-title">Antigravity Flash</div>
+              <div class="sheet-option-sub">Fast everyday iterations &amp; quick edits</div>
+            </div>
+            <span class="sheet-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="sheet-option" data-pick-model="flash_lite">
+            <div class="sheet-option-copy">
+              <div class="sheet-option-title">Antigravity Flash Lite</div>
+              <div class="sheet-option-sub">Ultra-lightweight status checks &amp; lookups</div>
+            </div>
+            <span class="sheet-check" aria-hidden="true">✓</span>
+          </button>
+        </div>
+
+        <div class="sheet-status-card">
+          <div class="sheet-status-left">
+            <span id="model-sheet-status-dot" class="status-dot dot-amber"></span>
+            <div>
+              <div id="model-sheet-host" class="sheet-status-title">Antigravity Bridge</div>
+              <div id="model-sheet-status-text" class="sheet-status-sub">Connecting…</div>
+            </div>
+          </div>
+          <button type="button" id="btn-model-sync" class="btn btn-secondary btn-sm btn-pill">Sync</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SHEET: COMPOSER + ACTIONS ==================== -->
+    <div id="modal-composer-sheet" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="composer-sheet-title" hidden>
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <h2 id="composer-sheet-title" class="sheet-title">Compose Options</h2>
+          <button type="button" class="icon-btn icon-btn-sm" data-close-modal="modal-composer-sheet" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="sheet-block">
+          <div class="sheet-block-label">Quick Prompts</div>
+          <div class="quick-grid" id="sheet-quick-prompts">
+            <button type="button" class="quick-tile" data-quick-prompt="Check status across running sessions and report progress.">Check status</button>
+            <button type="button" class="quick-tile" data-quick-prompt="Run tests and summarize any failures.">Run tests</button>
+            <button type="button" class="quick-tile" data-quick-prompt="Summarize current git diff concisely.">Summarize diff</button>
+            <button type="button" class="quick-tile" data-quick-prompt="Continue work from the latest checkpoint.">Continue work</button>
+          </div>
+        </div>
+
+        <div class="sheet-block">
+          <div class="sheet-block-label">Model Tier</div>
+          <div class="model-seg-row" id="sheet-model-segs">
+            <button type="button" class="model-seg-btn" data-pick-model="pro">Pro</button>
+            <button type="button" class="model-seg-btn" data-pick-model="flash">Flash</button>
+            <button type="button" class="model-seg-btn" data-pick-model="flash_lite">Flash Lite</button>
+          </div>
+        </div>
+
+        <div class="sheet-block" id="sheet-projects-block">
+          <div class="sheet-block-label">Project Workspace</div>
+          <div id="composer-sheet-projects" class="sheet-project-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SHEET: SESSION OVERFLOW MENU ==================== -->
+    <div id="modal-session-menu" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="session-menu-title" hidden>
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-head sheet-head-stacked">
+          <h2 id="session-menu-title" class="sheet-title">Chat Options</h2>
+          <div id="session-menu-sub" class="sheet-subtitle"></div>
+        </div>
+
+        <div class="menu-list">
+          <button type="button" id="menu-open-swarm" class="menu-row" data-session-action="swarm" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.8 7.2 6.2 15.8M13.2 7.2l4.6 8.6M7.5 18h9"/></svg>
+            <span>Open Attached Swarm</span>
+          </button>
+          <button type="button" id="menu-refresh-session" class="menu-row" data-session-action="refresh">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            <span>Refresh Transcript</span>
+          </button>
+          <button type="button" id="menu-pin" class="menu-row" data-session-action="pin">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+            <span id="menu-pin-label">Pin Chat</span>
+          </button>
+          <button type="button" id="menu-star" class="menu-row" data-session-action="star">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span id="menu-star-label">Star Chat</span>
+          </button>
+          <button type="button" id="menu-rename" class="menu-row" data-session-action="rename">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            <span>Rename</span>
+          </button>
+          <button type="button" id="menu-archive" class="menu-row" data-session-action="archive">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+            <span id="menu-archive-label">Archive</span>
+          </button>
+          <button type="button" id="menu-delete" class="menu-row menu-row-danger" data-session-action="delete">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+            <span>Delete Chat</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: RENAME CHAT ==================== -->
+    <div id="modal-rename" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-rename-title" hidden>
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <h2 id="modal-rename-title" class="sheet-title">Rename Chat</h2>
+          <button type="button" class="icon-btn icon-btn-sm" data-close-modal="modal-rename" aria-label="Close">&times;</button>
+        </div>
+        <form id="form-rename" class="stack-md" novalidate>
+          <div class="field">
+            <label for="rename-input" class="field-label">Title</label>
+            <input id="rename-input" type="text" class="input" maxlength="140" required>
+          </div>
+          <div class="sheet-actions">
+            <button type="button" class="btn btn-ghost btn-pill" data-close-modal="modal-rename">Cancel</button>
+            <button type="submit" id="btn-save-rename" class="btn btn-primary btn-pill">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: CONFIRM ACTION ==================== -->
+    <div id="modal-confirm" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <h2 id="confirm-title" class="sheet-title">Confirm</h2>
+          <button type="button" class="icon-btn icon-btn-sm" data-close-modal="modal-confirm" aria-label="Close">&times;</button>
+        </div>
+        <p id="confirm-body" class="confirm-body"></p>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-ghost btn-pill" data-close-modal="modal-confirm">Cancel</button>
+          <button type="button" id="btn-confirm-ok" class="btn btn-danger btn-pill">Confirm</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: QR CAMERA SCANNER ==================== -->
+    <div id="modal-scanner" class="scanner-overlay" role="dialog" aria-modal="true" aria-label="Scan pairing QR code" hidden>
+      <header class="scanner-header">
+        <span class="scanner-title">Scan Antigravity QR</span>
+        <button type="button" id="btn-close-scanner" class="icon-btn scanner-close" aria-label="Close camera">&times;</button>
+      </header>
+      <div class="scanner-stage">
+        <video id="scanner-video" class="scanner-video" playsinline muted></video>
+        <div class="scanner-reticle" aria-hidden="true">
+          <span class="corner tl"></span>
+          <span class="corner tr"></span>
+          <span class="corner bl"></span>
+          <span class="corner br"></span>
+          <span class="scan-line"></span>
+        </div>
+      </div>
+      <div class="scanner-footer">
+        <p id="scanner-status" class="scanner-status">Point rear camera at the QR code in Antigravity Side Pane.</p>
+      </div>
+    </div>
+
+    <!-- ==================== TOAST FEEDBACK ==================== -->
+    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

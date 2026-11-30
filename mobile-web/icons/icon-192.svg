@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="18" y1="12" x2="174" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#171b26"/>
+      <stop offset="100%" stop-color="#0b0d12"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="38%" r="54%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wing" x1="96" y1="38" x2="96" y2="142" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c7d2fe"/>
+      <stop offset="55%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="44" fill="url(#bg)"/>
+  <rect width="192" height="192" rx="44" fill="url(#glow)"/>
+  <rect x="6" y="6" width="180" height="180" rx="38" stroke="#ffffff" stroke-opacity="0.09" stroke-width="2"/>
+  <ellipse cx="96" cy="112" rx="54" ry="20" stroke="#6366f1" stroke-opacity="0.45" stroke-width="3" stroke-dasharray="10 7"/>
+  <path d="M96 42L144 134C146 138 143 142 138.5 142H115.5C112.5 142 110 140 108.8 137.4L96 110L83.2 137.4C82 140 79.5 142 76.5 142H53.5C49 142 46 138 48 134L96 42Z" fill="url(#wing)"/>
+  <circle cx="96" cy="91" r="10" fill="#0c0e12"/>
+  <circle cx="96" cy="91" r="5.5" fill="#10b981"/>
+  <circle cx="144" cy="52" r="10" fill="#10b981" fill-opacity="0.22"/>
+  <circle cx="144" cy="52" r="5" fill="#10b981"/>
+</svg>

@@ -1,0 +1,196 @@
+# Antigravity Mobile — Complete Technical Reference (`llms-full.txt`)
+
+- **Project:** Antigravity Mobile (`antigravity-mobile`)
+- **Version:** `1.0.0`
+- **Author:** Yunus Emre Kara (`https://github.com/yunusemrejs`)
+- **Repository:** `https://github.com/yunusemrejs/antigravity-mobile`
+- **Homepage:** `https://github.com/yunusemrejs/antigravity-mobile#readme`
+- **License:** MIT (`Copyright (c) 2026 Yunus Emre Kara`)
+- **Runtime Requirement:** Node.js `>=18.0.0` (zero runtime npm dependencies)
+
+> **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Anthropic PBC, OpenAI, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", "Claude", "Codex", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
+
+---
+
+## 1. Executive Summary
+
+Antigravity Mobile is an independent, local-first remote control hub for **Google Antigravity IDE**. From Antigravity's Side Pane MCP App (`Mobile Control`) or from the terminal (`npx antigravity-mobile pair`), developers generate a cryptographically secure, single-use 5-minute QR code and scan it with any Android phone. Scanning pairs either:
+
+1. **Instant Android PWA (`mobile-web/`):** Zero-install, zero-tracker ES2022 Progressive Web App served directly by the local bridge server. Auto-pairs via the `#pair=...` URL fragment, strips the code from browser history, and supports Chrome's `BarcodeDetector` QR scanner.
+2. **Native Android Companion App (`android/`):** 100% OSI-clean Kotlin 2.0 + Jetpack Compose + Material 3 Dynamic Color app (`io.github.yunusemrejs.antigravitymobile`) featuring CameraX + Apache-2.0 ZXing Core QR scanning (zero proprietary Play Services / barcode SDKs — AOSP, GrapheneOS, and F-Droid compatible), `agmobile://` deep linking, Android Keystore-backed `EncryptedSharedPreferences`, OkHttp REST + SSE streaming, and native Android `NotificationChannel` alerts.
+
+The bridge defaults to loopback (`127.0.0.1:18765`), with explicit opt-in support for local Wi-Fi LAN (`--lan`), Cloudflare Quick Tunnel (`--tunnel`, subject to Cloudflare's Terms of Service), or Tailscale. There are zero user accounts, zero author-operated cloud servers, and zero analytics telemetry (GDPR/KVKK friendly).
+
+---
+
+## 2. Architecture Overview
+
+```text
+Android Phone (Native Kotlin Compose App or Instant PWA)
+   <-- HTTPS/HTTP REST + SSE (/api/v1/stream) + SHA-256 Bearer -->
+Local Bridge Server (server/bridge-http.mjs, default 127.0.0.1:18765, zero npm deps)
+   <-- Connect HTTP+JSON RPC (ConversationService, LanguageServerService) + ~/.gemini/antigravity/brain & swarm FS -->
+Antigravity Language Server
+   <-- MCP stdio (server/mcp-server.mjs, ui://antigravity-mobile/hub.html) + Loopback Stop Hook -->
+Antigravity IDE UI
+```
+
+### Key Source Modules
+
+- `server/qr-svg.mjs`: Pure zero-dependency ISO/IEC 18004 QR Code encoder (Byte mode, Error Correction Level M, automatic Versions 1–10 up to ~213 bytes, GF(256) Reed-Solomon generator, best mask penalty scoring) exporting `encodeQrMatrix`, `renderQrSvg`, and `renderQrAscii`.
+- `server/store.mjs`: Atomic JSON/NDJSON store rooted in `${AGM_DATA_DIR || PLUGIN_DATA || ~/.antigravity-mobile}` (`0o700` dir, `0o600` files: `server-config.json`, `pairings.json`, `devices.json`, `alerts.ndjson`, `outbox.ndjson`, `debug.log`) with strict `assertSafeId`, `assertInsideDir` (with symlink checks), and `redactSecrets`/`debugLog`.
+- `server/auth-pairing.mjs`: Pairing session management (8-char Crockford Base32 `XXXX-XXXX`, 5-min TTL, single-use, server fingerprint `fp`, 8 attempts / 5 min per-IP rate limit, hard personal companion cap `MAX_PAIRED_DEVICES = 3` up to `5` max, `crypto.timingSafeEqual`, 256-bit random `agm_` Bearer tokens persisted strictly as SHA-256 hashes in `devices.json`).
+- `server/antigravity-client.mjs`: Calls ONLY officially documented local Antigravity RPCs—`ConversationService` (`ListConversations`, `GetConversation`, `CreateConversation`, `UpdateConversation`, `DeleteConversation` with `Connect-Protocol-Version: 1` and `x-antigravity-csrf-token`) and `LanguageServerService` (`GetAllPlugins`, `RefreshMcpServers` with `x-codeium-csrf-token`)—plus strictly read-only inspection of user-owned `~/.gemini/antigravity/brain/`, `.system_generated/swarm/`, `~/.gemini/config/mcp_config.json`, plugin `mcp_config.json`, and `~/.gemini/antigravity/mcp/` tool schemas. Never calls undocumented/restricted administrative RPCs and never mutates Antigravity global config files.
+- `server/tunnel.mjs`: Auto-detects LAN IPv4 addresses via `os.networkInterfaces()` and manages optional user opt-in `cloudflared tunnel --url http://127.0.0.1:<port>` subprocess lifecycle without leaking zombie processes.
+- `server/bridge-http.mjs`: Serves `mobile-web/` static assets (with strict path-traversal containment), REST API `/api/v1/*`, real-time SSE `/api/v1/stream` (with 15s heartbeats), loopback-only `/api/v1/internal/notify` (`x-agm-internal-secret`), and security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`).
+- `server/mcp-server.mjs`: Zero-dependency stdio JSON-RPC 2.0 MCP server exposing `ui://antigravity-mobile/hub.html` (`text/html;profile=mcp-app`) and `agm_*` tools.
+- `ui-src/hub.ts` & `ui-src/hub.html` -> `ui/hub.html`: Single-file CSP-strict Antigravity MCP App built via `esbuild` + `@modelcontextprotocol/ext-apps`.
+- `hooks/session-start.mjs` & `hooks/stop.mjs`: Fail-soft Antigravity lifecycle hooks (always output valid JSON and exit `0`). `stop.mjs` sends an 800ms-bounded loopback POST to `/api/v1/internal/notify` on turn completion/error.
+- `bin/cli.mjs` & `bin/agm-node`: Universal zero-dependency CLI and Node launcher wrapper (`mcp_config.json` uses `"command": "sh"` with `"${PLUGIN_ROOT}/bin/agm-node"` in `args` so Antigravity expands plugin variables safely).
+
+---
+
+## 3. Distribution & Installation Commands
+
+1. **Universal npm CLI (9 harnesses):**
+   ```bash
+   npx antigravity-mobile install [--target auto|all|antigravity|claude|codex|opencode|cursor|windsurf|gemini|copilot|agents] [--scope project|global] [--mode copy|symlink] [--force] [--dry-run]
+   npx antigravity-mobile uninstall [--target auto|all|...] [--scope project|global] [--dry-run]
+   npx antigravity-mobile detect
+   npx antigravity-mobile doctor [--port 18765]
+   npx antigravity-mobile pair [--lan|--tunnel|--local] [--port 18765]
+   npx antigravity-mobile start [--lan|--tunnel|--local] [--port 18765]
+   npx antigravity-mobile status [--port 18765]
+   npx antigravity-mobile devices [--all]
+   npx antigravity-mobile revoke <device-id>
+   ```
+2. **skills.sh:**
+   ```bash
+   npx skills add yunusemrejs/antigravity-mobile
+   ```
+3. **Antigravity Plugin (1-Line Remote Installer or CLI):**
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/yunusemrejs/antigravity-mobile/main/scripts/install.sh | bash
+   # Or via Antigravity CLI:
+   agy plugin install https://github.com/yunusemrejs/antigravity-mobile
+   # Or from git checkout:
+   ./scripts/install.sh
+   ```
+4. **Claude Code Marketplace:**
+   ```text
+   /plugin marketplace add yunusemrejs/antigravity-mobile
+   ```
+
+### 9 Supported Harnesses & Target Paths
+
+| Harness | `--target` | Global Path | Project Path |
+| --- | --- | --- | --- |
+| Google Antigravity | `antigravity` | `~/.gemini/config/plugins/antigravity-mobile/` | `.antigravity/skills/` |
+| Claude Code | `claude` | `~/.claude/skills/` | `.claude/skills/` |
+| OpenAI Codex | `codex` | `~/.codex/skills/` | `.codex/skills/` |
+| OpenCode | `opencode` | `~/.config/opencode/skills/` | `.opencode/skills/` |
+| Cursor | `cursor` | `~/.cursor/skills/` | `.cursor/skills/` |
+| Windsurf | `windsurf` | `~/.codeium/windsurf/skills/` | `.windsurf/skills/` |
+| Gemini CLI | `gemini` | `~/.gemini/skills/` | `.gemini/skills/` |
+| GitHub Copilot | `copilot` | `~/.copilot/skills/` | `.github/skills/` |
+| Open `.agents/` Standard | `agents` | `~/.agents/skills/` | `.agents/skills/` |
+
+---
+
+## 4. Antigravity MCP Tools (`antigravity-mobile_mobile`)
+
+- **Resource:** `ui://antigravity-mobile/hub.html` (`mimeType: "text/html;profile=mcp-app"`, `_meta: { ui: { prefersBorder: false } }`)
+- **Model Tools:**
+  - `agm_open_mobile_hub({})` — Entrypoints `aux_pane` & `global` (`title: "Mobile Control"`). Auto-starts local bridge, creates a fresh scannable inline SVG QR code, returns compact `content` + `structuredContent`.
+  - `agm_pair_device({ mode?: "lan" | "tunnel" | "local", port?: number })` — Starts bridge (and optional opt-in Cloudflare tunnel), returns 5-minute single-use code, SVG QR, ASCII QR, HTTPS/HTTP PWA URL, and `agmobile://` deep link.
+  - `agm_bridge_status({})` — Live bridge URL, LAN IP, tunnel status, Language Server connectivity, paired device count, active SSE client count.
+  - `agm_list_devices({})` — Lists paired Android devices without exposing raw Bearer tokens.
+  - `agm_revoke_device({ device_id })` — Immediately revokes a paired device.
+  - `agm_notify_phone({ title, body, severity?, conversation_id? })` — Broadcasts real-time SSE alert (`info`, `success`, `warning`, `error`) to connected Android clients.
+- **App-Only Tools (`_meta.ui.visibility = ["app"]`):**
+  - `agm_app_snapshot` — Fetches live Side Pane snapshot state.
+  - `agm_app_action` — Executes interactive Side Pane actions (`generate_qr`, `toggle_tunnel`, `stop_bridge`, `start_bridge`, `revoke_device`, `send_test_alert`, `refresh_status`).
+
+---
+
+## 5. REST, SSE & Pairing URI Protocol
+
+### Pairing URIs
+
+- **Web / PWA QR URI (fragment prevents server-log & `Referer` leakage):**
+  `https://<host>/#pair=<XXXX-XXXX>&v=1&fp=<16-hex-fp>&name=<url-encoded-host>`
+- **Native Android App Deep Link:**
+  `agmobile://pair?url=<encoded-base-url>&code=<XXXX-XXXX>&v=1&fp=<16-hex-fp>&name=<url-encoded-host>`
+
+### HTTP Endpoints (Default `http://127.0.0.1:18765`, Opt-in LAN/Tunnel)
+
+| Method & Path | Auth | Description |
+| --- | --- | --- |
+| `GET /api/v1/health` | Public | Bridge liveness, version, LS availability, uptime |
+| `POST /api/v1/pair/exchange` | Pairing code (rate-limited) | Exchanges `{ code, deviceName, platform }` for `{ deviceId, token, hostName, pairedAt }` |
+| `GET /api/v1/overview` | Bearer | Aggregated counts and status across sessions, swarms, projects, agents, plugins, MCP, devices |
+| `GET /api/v1/sessions` | Bearer | Lists Antigravity conversations (supports filters/search) |
+| `POST /api/v1/sessions` | Bearer | Creates a new Antigravity conversation (`CreateConversation`) |
+| `GET /api/v1/sessions/:id` | Bearer | Session metadata + parsed transcript turns from brain logs |
+| `PATCH /api/v1/sessions/:id` | Bearer | Updates session metadata (pin, star, rename, archive) |
+| `DELETE /api/v1/sessions/:id` | Bearer + `X-Confirm-Delete: true` | Deletes a session (rejected with `400` without confirmation header) |
+| `POST /api/v1/sessions/:id/prompt` | Bearer | Dispatches follow-up prompt; truthfully returns `{ delivered, mode, conversationId }` (creates linked continuation `tags: ["mobile", "continue:<id>"]` or local `outbox.ndjson` queue when direct turn injection is unsupported) |
+| `GET /api/v1/swarms` | Bearer | Lists active and recent swarms from `.system_generated/swarm/{swarm.json,members.json,plan.json,board.jsonl}` (read-only) |
+| `GET /api/v1/swarms/:id` | Bearer | Returns swarm `plan.json`, worker roster, and shared message board |
+| `POST /api/v1/swarms/:id/message` | Bearer | Never mutates internal `board.jsonl`; stores in bridge `outbox.ndjson` and spawns linked relay conversation (`tags: ["mobile", "swarm:<id>"]`) when LS is online |
+| `GET /api/v1/projects` | Bearer | Workspace list with bounded-timeout Git branch, dirty flag, and last commit |
+| `GET /api/v1/agents` | Bearer | Active and recent subagents / swarm workers with parent session, role, and status |
+| `GET /api/v1/plugins` | Bearer | Installed Antigravity plugins & skills (`GetAllPlugins`) |
+| `GET /api/v1/mcp` | Bearer | Configured MCP servers & discovered tool schema counts from read-only `~/.gemini/config/mcp_config.json`, plugin `mcp_config.json`, and `~/.gemini/antigravity/mcp/` |
+| `POST /api/v1/mcp/refresh` | Bearer | Triggers documented `RefreshMcpServers` on Antigravity Language Server |
+| `GET /api/v1/devices` | Bearer | Lists paired devices (hashed metadata only) |
+| `DELETE /api/v1/devices/:id` | Bearer | Revokes a paired device |
+| `GET /api/v1/alerts` | Bearer | Lists recent turn-completion and system notifications |
+| `GET /api/v1/stream` | Bearer or `?token=` | Real-time SSE feed pushing `overview`, `session_update`, `swarm_update`, `alert`, and 15s `: heartbeat` |
+| `POST /api/v1/internal/notify` | Loopback + `x-agm-internal-secret` | Used by `hooks/stop.mjs` and local MCP tools to push instant alerts |
+
+---
+
+## 6. Security, Privacy & Antigravity ToS Invariants
+
+1. **Personal Single-User Companion & Local-First Sovereignty:** Strictly for accessing your own local Antigravity instance from your own personal Android device(s) — never share pairing URLs/tokens or operate as a multi-user proxy. Enforces `MAX_PAIRED_DEVICES = 3` (max `5`) and 20 prompt/session creates per 10 minutes per device. Zero user accounts, zero author-operated cloud relay, zero telemetry (GDPR/KVKK friendly), zero raw LLM proxy endpoints. Default bind is loopback `127.0.0.1`; LAN and Cloudflare Quick Tunnel are explicit user opt-ins.
+2. **Documented APIs & Native Guardrails Preserved:** Uses ONLY officially documented Antigravity interfaces (`ConversationService`, `GetAllPlugins`, `RefreshMcpServers`, SEP-1865 MCP Apps, `hooks.json`, and read-only user-owned `~/.gemini/` workspace files). Preserves 100% of Antigravity's native sandbox, network, and command-approval guardrails.
+3. **Single-Use Expiring QR Codes:** 8-char Crockford Base32 (`XXXX-XXXX`), 5-minute TTL, invalidated on first exchange, rate-limited at 8 attempts / 5 minutes per IP (`429`).
+4. **SHA-256 Hashed Bearer Tokens:** 256-bit random `agm_` tokens returned once at pairing; disk (`devices.json`, `0o600`) stores only SHA-256 hashes; `debugLog` redacts tokens, pairing codes, and CSRF secrets.
+5. **Antigravity CSRF Isolation:** `ANTIGRAVITY_CSRF_TOKEN` stays strictly server-side on `127.0.0.1` and is never sent to mobile clients, QR payloads, or logs.
+6. **Confirm-Protected Deletion:** `DELETE /api/v1/sessions/:id` requires `X-Confirm-Delete: true` (`400` otherwise).
+7. **Path, CORS & XSS Containment:** Raw-path traversal guard (`403` before URL normalization), `assertSafeId`, `assertInsideDir`, 128 KiB JSON body cap (`413`), non-wildcard CORS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(self), microphone=(), geolocation=()`, and full HTML escaping (`esc()`) in `mobile-web/app.js`.
+8. **Android Hardening:** Keystore-backed `EncryptedSharedPreferences` (`AES256_GCM`, backups disabled) + release `network_security_config.xml` enforcing HTTPS publicly and Kotlin RFC1918/loopback/mDNS HTTP allowlisting.
+
+---
+
+## 7. Native Android Companion App (`android/`)
+
+- **Native Android Companion App (`android/`):**
+  - **Package / Application ID:** `io.github.yunusemrejs.antigravitymobile` (`minSdk 26`, `targetSdk 35`, `compileSdk 35`, JDK 17)
+  - **Toolchain (100% OSI-Approved Licenses — Zero Proprietary Play Services / Barcode SDKs):** Gradle `8.9`, AGP `8.7.2`, Kotlin `2.0.21`, Compose BOM `2024.10.01`, Navigation Compose `2.8.4`, OkHttp `4.12.0` + `okhttp-sse` (`ConnectionPool(5, 5m)`, transparent Gzip, `If-None-Match`/`304` ETag caching), Kotlinx Serialization `1.7.3`, Kotlinx Coroutines `1.9.0`, CameraX `1.4.0`, **ZXing Core `3.5.3` (Apache-2.0)**, AndroidX Security Crypto `1.1.0`. Compatible with AOSP, GrapheneOS, and F-Droid.
+  - **Performance:** `WarmStartCache` (`agm_warm_cache_v1` `SharedPreferences`, zero tokens) for synchronous warm hydration, parallel `coroutineScope { async(Dispatchers.IO) }` boot fan-out, `@Immutable` UI models, and stable `LazyColumn` keys across all 6 screens.
+  - **Screens:** `QrPairScreen` (CameraX + ZXing Core QR + Manual tab), `SessionsScreen`, `SessionDetailScreen`, `SwarmScreen`, `ProjectsAgentsScreen`, `ControlScreen`.
+  - **Services & Storage:** `SecureTokenStore` (`EncryptedSharedPreferences`), `WarmStartCache`, `PairingUriParser`, `BridgeApiClient` (REST + SSE), `AntigravityMonitorService` (`NotificationChannel`).
+  - **Build & Test:** `cd android && gradle testDebugUnitTest assembleDebug` (or `./gradlew testDebugUnitTest assembleDebug`).
+
+### Measured Bridge & PWA Performance (Live Antigravity LS Benchmark)
+
+- `GET /api/v1/overview`: `1.27ms` warm avg (3s SWR / 15s stale cache, `X-AGM-Cache`), Gzip `15.9KB -> 4.1KB` (73.9% smaller), weak `ETag` `304 Not Modified` in `0.74ms` (`0B`).
+- `GET /api/v1/sessions?limit=30`: `0.71ms` warm avg, Gzip `21.4KB -> 2.9KB` (86.2% smaller), `304` in `0.51ms` (`0B`).
+- Static `/app.js`: Gzip `103.0KB -> 24.7KB` (76.1% smaller), Service Worker (`agm-pwa-v2`) precaching, synchronous `localStorage` warm hydration (`agm_cache_v1`), payload-fingerprint DOM diffing, and CSS `content-visibility: auto`.
+
+---
+
+## 8. Bundled Skills, Agents, Third-Party Licenses & Quality Gates
+
+- **Skills:**
+  - `skills/antigravity-mobile/SKILL.md` (<200 lines, primary routing & security guardrails)
+  - `skills/remote-pair/SKILL.md` (QR pairing, LAN/tunnel/ADB troubleshooting)
+  - `skills/mobile-ops/SKILL.md` (status, devices, revocation, notifications, swarm steering)
+- **Diagnostic Subagent:** `agents/mobile-bridge-doctor.md`
+- **License & Third-Party Notices:** MIT License (`LICENSE`, `Copyright (c) 2026 Yunus Emre Kara`, provided "AS IS") and `THIRD_PARTY_NOTICES.md` covering `@modelcontextprotocol/ext-apps` (MIT/Apache-2.0, bundled in `ui/hub.html`), `esbuild` (MIT, build-only), and Apache-2.0 Android libraries.
+- **CI/CD Workflows (`.github/workflows/`):**
+  - `ci.yml`: Node 20/22 matrix validating `SKILL.md < 200 lines`, `npm run validate`, `npm test`, CLI dry-run install across all 9 harnesses, and `npm pack --dry-run`.
+  - `release.yml`: On tag `v*`, verifies version alignment, runs validation/tests, publishes to npm with `--provenance --access public` (`id-token: write`), and creates the GitHub Release.
+  - `android-apk.yml`: JDK 17 + Android SDK + Gradle 8.9 running `testDebugUnitTest` + `assembleDebug`, uploading APK + `SHA256SUMS.txt`, and attaching to `v*` GitHub Releases.

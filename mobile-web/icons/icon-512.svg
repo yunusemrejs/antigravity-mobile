@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="bg512" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191e2b"/>
+      <stop offset="100%" stop-color="#0b0d12"/>
+    </linearGradient>
+    <radialGradient id="glow512" cx="50%" cy="38%" r="54%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wing512" x1="256" y1="104" x2="256" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e0e7ff"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg512)"/>
+  <rect width="512" height="512" rx="116" fill="url(#glow512)"/>
+  <rect x="14" y="14" width="484" height="484" rx="102" stroke="#ffffff" stroke-opacity="0.1" stroke-width="5"/>
+  <ellipse cx="256" cy="298" rx="146" ry="54" stroke="#6366f1" stroke-opacity="0.48" stroke-width="7" stroke-dasharray="24 16"/>
+  <ellipse cx="256" cy="298" rx="184" ry="70" stroke="#38bdf8" stroke-opacity="0.18" stroke-width="3"/>
+  <path d="M256 112L384 357C389.5 367.5 381.8 380 370 380H308C300 380 293 375 289.8 367.8L256 294L222.2 367.8C219 375 212 380 204 380H142C130.2 380 122.5 367.5 128 357L256 112Z" fill="url(#wing512)"/>
+  <circle cx="256" cy="242" r="26" fill="#0c0e12"/>
+  <circle cx="256" cy="242" r="14" fill="#10b981"/>
+  <circle cx="384" cy="138" r="28" fill="#10b981" fill-opacity="0.22"/>
+  <circle cx="384" cy="138" r="13" fill="#10b981"/>
+</svg>

@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    name: Verify, Publish npm (Provenance) & Create GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Verify tag matches package.json and plugin.json versions
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          PLUGIN_VERSION="$(node -p "require('./plugin.json').version")"
+          echo "Tag: ${TAG_VERSION} | package.json: ${PKG_VERSION} | plugin.json: ${PLUGIN_VERSION}"
+          if [ "${TAG_VERSION}" != "${PKG_VERSION}" ] || [ "${TAG_VERSION}" != "${PLUGIN_VERSION}" ]; then
+            echo "::error::Version mismatch across tag (${TAG_VERSION}), package.json (${PKG_VERSION}), and plugin.json (${PLUGIN_VERSION})"
+            exit 1
+          fi
+
+      - name: Enforce SKILL.md line budget (< 200 lines)
+        run: |
+          LINES=$(wc -l < skills/antigravity-mobile/SKILL.md)
+          if [ "${LINES}" -ge 200 ]; then
+            echo "::error::skills/antigravity-mobile/SKILL.md must be strictly under 200 lines (got ${LINES})"
+            exit 1
+          fi
+
+      - name: Validate plugin and run test suite
+        run: |
+          npm run validate
+          npm test
+          node bin/cli.mjs install --target all --scope project --dry-run
+
+      - name: Publish to npm with OIDC provenance (idempotent)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if npm view "antigravity-mobile@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "antigravity-mobile@${PKG_VERSION} is already published on npm; skipping publish."
+          else
+            npm publish --provenance --access public
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "Antigravity Mobile ${{ github.ref_name }}"
+          generate_release_notes: true
+          make_latest: true

@@ -1,0 +1,1136 @@
+package io.github.yunusemrejs.antigravitymobile.ui.viewmodel
+
+import android.app.Application
+import android.os.Build
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.yunusemrejs.antigravitymobile.data.AgentInfo
+import io.github.yunusemrejs.antigravitymobile.data.AlertItem
+import io.github.yunusemrejs.antigravitymobile.data.BridgeApiClient
+import io.github.yunusemrejs.antigravitymobile.data.CreateSessionRequest
+import io.github.yunusemrejs.antigravitymobile.data.McpServer
+import io.github.yunusemrejs.antigravitymobile.data.Overview
+import io.github.yunusemrejs.antigravitymobile.data.PairedDevice
+import io.github.yunusemrejs.antigravitymobile.data.PairingPayload
+import io.github.yunusemrejs.antigravitymobile.data.PairingUriParser
+import io.github.yunusemrejs.antigravitymobile.data.PluginInfo
+import io.github.yunusemrejs.antigravitymobile.data.ProjectInfo
+import io.github.yunusemrejs.antigravitymobile.data.SecureTokenStore
+import io.github.yunusemrejs.antigravitymobile.data.Session
+import io.github.yunusemrejs.antigravitymobile.data.SessionDetailResponse
+import io.github.yunusemrejs.antigravitymobile.data.SkillInfo
+import io.github.yunusemrejs.antigravitymobile.data.SseEvent
+import io.github.yunusemrejs.antigravitymobile.data.StoredCredentials
+import io.github.yunusemrejs.antigravitymobile.data.StreamConnectionState
+import io.github.yunusemrejs.antigravitymobile.data.Swarm
+import io.github.yunusemrejs.antigravitymobile.data.SwarmDetailResponse
+import io.github.yunusemrejs.antigravitymobile.data.TranscriptEvent
+import io.github.yunusemrejs.antigravitymobile.data.UnauthorizedBridgeException
+import io.github.yunusemrejs.antigravitymobile.data.UpdateSessionRequest
+import io.github.yunusemrejs.antigravitymobile.data.WarmStartCache
+import io.github.yunusemrejs.antigravitymobile.service.AntigravityMonitorService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import okhttp3.sse.EventSource
+import java.time.Instant
+
+enum class AppSurface {
+    CHAT,
+    PROJECT_WORKSPACE,
+    SWARMS,
+    AGENTS,
+    CONTROL,
+}
+
+enum class SessionFilter(val label: String) {
+    ALL("All"),
+    RUNNING("Running"),
+    PINNED("Pinned"),
+    STARRED("Starred"),
+    ARCHIVED("Archived"),
+}
+
+@Immutable
+data class AntigravityUiState(
+    val credentials: StoredCredentials? = null,
+    val isPairing: Boolean = false,
+    val pairingError: String? = null,
+
+    val streamState: StreamConnectionState = StreamConnectionState.DISCONNECTED,
+    val isRefreshing: Boolean = false,
+    val bannerMessage: String? = null,
+    val errorMessage: String? = null,
+
+    // Navigation & Composer Preferences (ChatGPT Mobile Chat-First Architecture)
+    val activeSurface: AppSurface = AppSurface.CHAT,
+    val selectedModel: String = "pro",
+    val composerProject: ProjectInfo? = null,
+    val sessionReturnProject: ProjectInfo? = null,
+
+    // Theme & Monitor settings
+    val darkTheme: Boolean = true,
+    val dynamicColor: Boolean = false,
+    val backgroundMonitorActive: Boolean = false,
+
+    // Overview
+    val overview: Overview? = null,
+
+    // Sessions & Active Chat
+    val sessions: List<Session> = emptyList(),
+    val sessionFilter: SessionFilter = SessionFilter.ALL,
+    val sessionSearch: String = "",
+    val selectedSessionId: String? = null,
+    val selectedSessionDetail: SessionDetailResponse? = null,
+    val optimisticMessages: List<TranscriptEvent> = emptyList(),
+    val activeContinuationNote: String? = null,
+    val isLoadingSessionDetail: Boolean = false,
+    val isSendingPrompt: Boolean = false,
+
+    // Project Drill-Down
+    val selectedProject: ProjectInfo? = null,
+    val projectSessions: List<Session> = emptyList(),
+    val isLoadingProjectSessions: Boolean = false,
+
+    // Swarms
+    val swarms: List<Swarm> = emptyList(),
+    val selectedSwarmId: String? = null,
+    val selectedSwarmDetail: SwarmDetailResponse? = null,
+    val isLoadingSwarmDetail: Boolean = false,
+    val isSendingSwarmMessage: Boolean = false,
+
+    // Projects & Agents
+    val projects: List<ProjectInfo> = emptyList(),
+    val agents: List<AgentInfo> = emptyList(),
+
+    // Control: Plugins, MCP, Devices, Alerts
+    val plugins: List<PluginInfo> = emptyList(),
+    val standaloneSkills: List<SkillInfo> = emptyList(),
+    val mcpServers: List<McpServer> = emptyList(),
+    val isRefreshingMcp: Boolean = false,
+    val devices: List<PairedDevice> = emptyList(),
+    val currentDeviceId: String? = null,
+    val maxPairedDevices: Int = 3,
+    val alerts: List<AlertItem> = emptyList(),
+) {
+    val isPaired: Boolean
+        get() = credentials != null
+
+    val sidebarFilteredProjects: List<ProjectInfo>
+        get() {
+            val q = sessionSearch.trim().lowercase()
+            if (q.isEmpty()) return projects
+            return projects.filter { project ->
+                project.name.lowercase().contains(q) ||
+                    project.branch.orEmpty().lowercase().contains(q)
+            }
+        }
+
+    val filteredSessions: List<Session>
+        get() {
+            val q = sessionSearch.trim().lowercase()
+            return sessions.filter { session ->
+                val matchesFilter = when (sessionFilter) {
+                    SessionFilter.ALL -> !session.archived
+                    SessionFilter.RUNNING -> session.status == "running" && !session.archived
+                    SessionFilter.PINNED -> session.pinned && !session.archived
+                    SessionFilter.STARRED -> session.starred && !session.archived
+                    SessionFilter.ARCHIVED -> session.archived
+                }
+                val matchesQuery = q.isEmpty() ||
+                    session.title.lowercase().contains(q) ||
+                    session.projectName.orEmpty().lowercase().contains(q) ||
+                    session.model.orEmpty().lowercase().contains(q) ||
+                    session.tags.any { it.lowercase().contains(q) }
+                matchesFilter && matchesQuery
+            }
+        }
+}
+
+class AntigravityViewModel(application: Application) : AndroidViewModel(application) {
+    private val tokenStore = SecureTokenStore(application)
+    private val warmCache = WarmStartCache(application)
+    private val api = BridgeApiClient()
+
+    private val _uiState = MutableStateFlow(AntigravityUiState())
+    val uiState: StateFlow<AntigravityUiState> = _uiState.asStateFlow()
+
+    private var activeEventSource: EventSource? = null
+    private var reconnectJob: Job? = null
+    private var continuationPollJob: Job? = null
+    private var reconnectAttempt: Int = 0
+
+    init {
+        AntigravityMonitorService.ensureChannels(application)
+        val saved = tokenStore.load()
+        if (saved != null) {
+            val cached = warmCache.load()
+            _uiState.update {
+                it.copy(
+                    credentials = saved,
+                    currentDeviceId = saved.deviceId,
+                    overview = cached?.overview,
+                    sessions = cached?.sessions.orEmpty(),
+                    swarms = cached?.overview?.activeSwarms.orEmpty(),
+                )
+            }
+            connectAndHydrate(saved)
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Pairing & Deep Links
+    // -----------------------------------------------------------------------
+
+    fun handleIncomingPairingUri(rawUri: String) {
+        PairingUriParser.parse(rawUri)
+            .onSuccess { payload -> pairWithPayload(payload) }
+            .onFailure { err ->
+                _uiState.update { it.copy(pairingError = err.message ?: "Invalid pairing link") }
+            }
+    }
+
+    fun pairWithPayload(payload: PairingPayload) {
+        if (_uiState.value.isPairing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPairing = true, pairingError = null) }
+            val deviceLabel = buildDeviceDisplayName()
+            api.exchangePairingCode(
+                baseUrl = payload.baseUrl,
+                code = payload.code,
+                deviceName = deviceLabel,
+                platform = "android-native",
+            ).onSuccess { res ->
+                if (!res.ok || res.token.isBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            isPairing = false,
+                            pairingError = res.error ?: "Bridge rejected pairing code",
+                        )
+                    }
+                    return@onSuccess
+                }
+                val creds = StoredCredentials(
+                    baseUrl = payload.baseUrl,
+                    token = res.token,
+                    deviceId = res.deviceId,
+                    hostName = res.hostName.ifBlank { payload.hostName ?: "Antigravity Host" },
+                    fingerprint = res.fingerprint ?: payload.fingerprint,
+                )
+                tokenStore.save(creds)
+                _uiState.update {
+                    it.copy(
+                        credentials = creds,
+                        currentDeviceId = creds.deviceId,
+                        isPairing = false,
+                        pairingError = null,
+                        bannerMessage = "Paired with ${creds.hostName}",
+                    )
+                }
+                connectAndHydrate(creds)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isPairing = false,
+                        pairingError = err.message ?: "Unable to connect to Antigravity bridge",
+                    )
+                }
+            }
+        }
+    }
+
+    fun pairManually(baseUrl: String, code: String) {
+        val normalizedUrl = PairingUriParser.normalizeBaseUrl(baseUrl).getOrElse { err ->
+            _uiState.update { it.copy(pairingError = err.message) }
+            return
+        }
+        val normalizedCode = PairingUriParser.normalizePairingCode(code).getOrElse { err ->
+            _uiState.update { it.copy(pairingError = err.message) }
+            return
+        }
+        pairWithPayload(PairingPayload(baseUrl = normalizedUrl, code = normalizedCode))
+    }
+
+    fun clearPairingError() {
+        _uiState.update { it.copy(pairingError = null) }
+    }
+
+    fun dismissMessages() {
+        _uiState.update { it.copy(bannerMessage = null, errorMessage = null) }
+    }
+
+    fun unpair() {
+        continuationPollJob?.cancel()
+        stopStream()
+        if (_uiState.value.backgroundMonitorActive) {
+            AntigravityMonitorService.stopMonitor(getApplication())
+        }
+        api.clearHttpCache()
+        warmCache.clear()
+        tokenStore.clear()
+        _uiState.value = AntigravityUiState(
+            darkTheme = _uiState.value.darkTheme,
+            dynamicColor = _uiState.value.dynamicColor,
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // Theme & Monitor Service Toggles
+    // -----------------------------------------------------------------------
+
+    fun toggleDarkTheme() {
+        _uiState.update { it.copy(darkTheme = !it.darkTheme) }
+    }
+
+    fun toggleDynamicColor() {
+        _uiState.update { it.copy(dynamicColor = !it.dynamicColor) }
+    }
+
+    fun toggleBackgroundMonitor() {
+        val creds = _uiState.value.credentials ?: return
+        val next = !_uiState.value.backgroundMonitorActive
+        if (next) {
+            AntigravityMonitorService.startMonitor(getApplication(), creds.hostName)
+        } else {
+            AntigravityMonitorService.stopMonitor(getApplication())
+        }
+        _uiState.update { it.copy(backgroundMonitorActive = next) }
+    }
+
+    // -----------------------------------------------------------------------
+    // Data Refresh & Hydration
+    // -----------------------------------------------------------------------
+
+    fun refreshAll(forceProjectsRefresh: Boolean = false) {
+        val creds = _uiState.value.credentials ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
+            try {
+                coroutineScope {
+                    val overviewJob = async(Dispatchers.IO) { api.getOverview(creds) }
+                    val sessionsJob = async(Dispatchers.IO) { api.listSessions(creds, limit = 100, includeArchived = true) }
+                    val swarmsJob = async(Dispatchers.IO) { api.listSwarms(creds, limit = 30) }
+                    val projectsJob = async(Dispatchers.IO) { api.listProjects(creds, refresh = forceProjectsRefresh) }
+                    val agentsJob = async(Dispatchers.IO) { api.listAgents(creds) }
+                    val pluginsJob = async(Dispatchers.IO) { api.listPlugins(creds) }
+                    val mcpJob = async(Dispatchers.IO) { api.listMcpServers(creds) }
+                    val devicesJob = async(Dispatchers.IO) { api.listDevices(creds) }
+                    val alertsJob = async(Dispatchers.IO) { api.listAlerts(creds, limit = 80) }
+
+                    val overviewRes = overviewJob.await()
+                    val sessionsRes = sessionsJob.await()
+                    val swarmsRes = swarmsJob.await()
+                    val projectsRes = projectsJob.await()
+                    val agentsRes = agentsJob.await()
+                    val pluginsRes = pluginsJob.await()
+                    val mcpRes = mcpJob.await()
+                    val devicesRes = devicesJob.await()
+                    val alertsRes = alertsJob.await()
+
+                    val anyUnauthorized = listOf(
+                        overviewRes, sessionsRes, swarmsRes, projectsRes,
+                        agentsRes, pluginsRes, mcpRes, devicesRes, alertsRes,
+                    ).any { it.exceptionOrNull() is UnauthorizedBridgeException }
+
+                    if (anyUnauthorized) {
+                        handleUnauthorizedRevocation()
+                        return@coroutineScope
+                    }
+
+                    val nextOverview = overviewRes.getOrNull() ?: _uiState.value.overview
+                    val nextSessions = sessionsRes.getOrNull()?.sessions ?: _uiState.value.sessions
+                    warmCache.save(nextOverview, nextSessions)
+
+                    _uiState.update { current ->
+                        current.copy(
+                            isRefreshing = false,
+                            overview = nextOverview,
+                            sessions = nextSessions,
+                            swarms = swarmsRes.getOrNull()?.swarms ?: current.swarms,
+                            projects = projectsRes.getOrNull()?.projects ?: current.projects,
+                            agents = agentsRes.getOrNull()?.agents ?: current.agents,
+                            plugins = pluginsRes.getOrNull()?.plugins ?: current.plugins,
+                            standaloneSkills = pluginsRes.getOrNull()?.standaloneSkills ?: current.standaloneSkills,
+                            mcpServers = mcpRes.getOrNull()?.servers ?: current.mcpServers,
+                            devices = devicesRes.getOrNull()?.devices ?: current.devices,
+                            currentDeviceId = devicesRes.getOrNull()?.currentDeviceId ?: current.currentDeviceId,
+                            maxPairedDevices = devicesRes.getOrNull()?.maxPairedDevices ?: current.maxPairedDevices,
+                            alerts = alertsRes.getOrNull()?.alerts ?: current.alerts,
+                            errorMessage = overviewRes.exceptionOrNull()?.message,
+                        )
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Surface Navigation & Composer Selection
+    // -----------------------------------------------------------------------
+
+    fun selectSurface(surface: AppSurface) {
+        if (surface != AppSurface.SWARMS && _uiState.value.selectedSwarmId != null) {
+            closeSwarmDetail()
+        }
+        _uiState.update { current ->
+            current.copy(activeSurface = surface)
+        }
+    }
+
+    fun setSelectedModel(model: String) {
+        val clean = model.trim().lowercase().ifBlank { "pro" }
+        _uiState.update { it.copy(selectedModel = clean) }
+    }
+
+    fun setComposerProject(project: ProjectInfo?) {
+        _uiState.update { it.copy(composerProject = project) }
+    }
+
+    fun startNewChat(project: ProjectInfo? = null) {
+        continuationPollJob?.cancel()
+        continuationPollJob = null
+        _uiState.update { current ->
+            current.copy(
+                activeSurface = AppSurface.CHAT,
+                selectedSessionId = null,
+                selectedSessionDetail = null,
+                optimisticMessages = emptyList(),
+                activeContinuationNote = null,
+                isLoadingSessionDetail = false,
+                sessionReturnProject = null,
+                composerProject = project,
+            )
+        }
+    }
+
+    fun openSwarmFromSession(swarmId: String) {
+        continuationPollJob?.cancel()
+        continuationPollJob = null
+        _uiState.update {
+            it.copy(
+                activeSurface = AppSurface.SWARMS,
+                selectedSessionId = null,
+                selectedSessionDetail = null,
+                optimisticMessages = emptyList(),
+                activeContinuationNote = null,
+                sessionReturnProject = null,
+            )
+        }
+        selectSwarm(swarmId)
+    }
+
+    // -----------------------------------------------------------------------
+    // Project Drill-Down (`Projects -> Project Workspace -> Session Chat`)
+    // -----------------------------------------------------------------------
+
+    fun openProject(project: ProjectInfo) {
+        val creds = _uiState.value.credentials ?: return
+        continuationPollJob?.cancel()
+        continuationPollJob = null
+        val localMatches = matchSessionsForProject(_uiState.value.sessions, project)
+            .ifEmpty { project.sessionsPreview }
+
+        _uiState.update {
+            it.copy(
+                activeSurface = AppSurface.PROJECT_WORKSPACE,
+                selectedProject = project,
+                composerProject = project,
+                projectSessions = localMatches,
+                isLoadingProjectSessions = true,
+                selectedSessionId = null,
+                selectedSessionDetail = null,
+                sessionReturnProject = null,
+                errorMessage = null,
+            )
+        }
+
+        val projectQuery = project.projectId?.takeIf { isValidProjectUuid(it) }
+            ?: project.path.takeIf { it.isNotBlank() }
+            ?: project.name
+
+        viewModelScope.launch {
+            api.listSessions(
+                credentials = creds,
+                limit = 120,
+                includeArchived = true,
+                project = projectQuery,
+            ).onSuccess { res ->
+                val merged = res.sessions.ifEmpty {
+                    matchSessionsForProject(_uiState.value.sessions, project)
+                }
+                _uiState.update { current ->
+                    if (current.selectedProject?.id != project.id) current
+                    else current.copy(
+                        projectSessions = merged,
+                        isLoadingProjectSessions = false,
+                    )
+                }
+            }.onFailure { err ->
+                handleApiFailure(err, "Failed to load project sessions")
+                _uiState.update { it.copy(isLoadingProjectSessions = false) }
+            }
+        }
+    }
+
+    fun closeProject() {
+        _uiState.update {
+            it.copy(
+                activeSurface = AppSurface.CHAT,
+                selectedProject = null,
+                projectSessions = emptyList(),
+                isLoadingProjectSessions = false,
+            )
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Sessions Actions & Live Chat Continuation
+    // -----------------------------------------------------------------------
+
+    fun setSessionFilter(filter: SessionFilter) {
+        _uiState.update { it.copy(sessionFilter = filter) }
+    }
+
+    fun setSessionSearch(query: String) {
+        _uiState.update { it.copy(sessionSearch = query) }
+    }
+
+    fun openSession(
+        sessionId: String,
+        silent: Boolean = false,
+        fromProject: ProjectInfo? = null,
+    ) {
+        val creds = _uiState.value.credentials ?: return
+        val switchingSession = _uiState.value.selectedSessionId != sessionId
+        if (switchingSession) {
+            continuationPollJob?.cancel()
+        }
+        _uiState.update { current ->
+            val resolvedReturnProject = when {
+                fromProject != null -> fromProject
+                silent -> current.sessionReturnProject
+                switchingSession -> null
+                else -> current.sessionReturnProject
+            }
+            current.copy(
+                activeSurface = AppSurface.CHAT,
+                selectedSessionId = sessionId,
+                selectedSessionDetail = if (switchingSession) null else current.selectedSessionDetail,
+                optimisticMessages = if (switchingSession) emptyList() else current.optimisticMessages,
+                activeContinuationNote = if (switchingSession) null else current.activeContinuationNote,
+                isLoadingSessionDetail = !silent && (switchingSession || current.selectedSessionDetail == null),
+                sessionReturnProject = resolvedReturnProject,
+                errorMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            api.getSessionDetail(creds, sessionId, maxEvents = 200)
+                .onSuccess { detail ->
+                    _uiState.update { current ->
+                        if (current.selectedSessionId != sessionId) return@update current
+                        // Drop optimistic messages once mirrored in real transcript events or outbox
+                        val mirroredTexts = buildSet {
+                            detail.events.filter { it.role.equals("user", ignoreCase = true) }
+                                .forEach { add(it.text.trim()) }
+                            detail.outbox.forEach { add(it.text.trim()) }
+                        }
+                        val remainingOptimistic = current.optimisticMessages.filterNot { opt ->
+                            mirroredTexts.contains(opt.text.trim())
+                        }
+                        current.copy(
+                            selectedSessionDetail = detail,
+                            optimisticMessages = remainingOptimistic,
+                            isLoadingSessionDetail = false,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    if (err is UnauthorizedBridgeException) {
+                        handleUnauthorizedRevocation()
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoadingSessionDetail = false,
+                                errorMessage = if (silent) it.errorMessage else (err.message ?: "Failed to load session history"),
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun closeSessionDetail() {
+        continuationPollJob?.cancel()
+        continuationPollJob = null
+        _uiState.update { current ->
+            val returnProj = current.sessionReturnProject
+            current.copy(
+                activeSurface = if (returnProj != null) AppSurface.PROJECT_WORKSPACE else AppSurface.CHAT,
+                selectedProject = returnProj ?: current.selectedProject,
+                selectedSessionId = null,
+                selectedSessionDetail = null,
+                optimisticMessages = emptyList(),
+                activeContinuationNote = null,
+                sessionReturnProject = null,
+                isLoadingSessionDetail = false,
+            )
+        }
+    }
+
+    fun createSession(
+        title: String,
+        prompt: String,
+        model: String,
+        project: ProjectInfo?,
+        onCreated: (Session) -> Unit = {},
+    ) {
+        val creds = _uiState.value.credentials ?: return
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) return
+
+        // NEVER send a filesystem path (/Users/...) as projectId to ConversationService
+        val safeProjectId = project?.projectId?.takeIf { isValidProjectUuid(it) }
+        val workspacePath = project?.path?.takeIf { it.isNotBlank() }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSendingPrompt = true, errorMessage = null) }
+            api.createSession(
+                creds,
+                CreateSessionRequest(
+                    title = title.trim().takeIf { it.isNotEmpty() },
+                    prompt = cleanPrompt,
+                    model = model.takeIf { it.isNotBlank() },
+                    projectId = safeProjectId,
+                    workspacePath = workspacePath,
+                    tags = buildList {
+                        add("mobile")
+                        if (!project?.name.isNullOrBlank()) add("workspace:${project!!.name}")
+                    },
+                ),
+            ).onSuccess { res ->
+                val created = res.session
+                _uiState.update { current ->
+                    val nextSessions = if (created != null) {
+                        listOf(created) + current.sessions.filterNot { it.id == created.id }
+                    } else {
+                        current.sessions
+                    }
+                    val nextProjectSessions = if (created != null && current.selectedProject != null &&
+                        project?.id == current.selectedProject.id
+                    ) {
+                        listOf(created) + current.projectSessions.filterNot { it.id == created.id }
+                    } else {
+                        current.projectSessions
+                    }
+                    current.copy(
+                        isSendingPrompt = false,
+                        sessions = nextSessions,
+                        projectSessions = nextProjectSessions,
+                    )
+                }
+                if (created != null) {
+                    onCreated(created)
+                }
+            }.onFailure { err ->
+                handleApiFailure(err, "Could not start session")
+                _uiState.update { it.copy(isSendingPrompt = false) }
+            }
+        }
+    }
+
+    fun sendFollowUpPrompt(sessionId: String, prompt: String, model: String) {
+        val creds = _uiState.value.credentials ?: return
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) return
+
+        val optimistic = TranscriptEvent(
+            stepIndex = 100_000 + _uiState.value.optimisticMessages.size,
+            role = "user",
+            type = "USER_INPUT",
+            text = cleanPrompt,
+            model = model.takeIf { it.isNotBlank() },
+            timestamp = Instant.now().toString(),
+            status = "SENDING",
+        )
+
+        val baselineAssistantCount = _uiState.value.selectedSessionDetail?.events
+            ?.count { !it.role.equals("user", ignoreCase = true) } ?: 0
+
+        _uiState.update { current ->
+            current.copy(
+                isSendingPrompt = true,
+                errorMessage = null,
+                optimisticMessages = current.optimisticMessages + optimistic,
+            )
+        }
+
+        viewModelScope.launch {
+            api.sendSessionPrompt(creds, sessionId, cleanPrompt, model.takeIf { it.isNotBlank() })
+                .onSuccess { res ->
+                    val caption = when {
+                        res.delivered -> "Continued via linked Antigravity turn"
+                        else -> res.note ?: "Queued in local bridge outbox (Antigravity LS offline)"
+                    }
+                    _uiState.update { current ->
+                        val updatedOptimistic = current.optimisticMessages.map { msg ->
+                            if (msg.stepIndex == optimistic.stepIndex) msg.copy(status = "DONE") else msg
+                        }
+                        current.copy(
+                            isSendingPrompt = false,
+                            optimisticMessages = updatedOptimistic,
+                            activeContinuationNote = caption,
+                            sessions = if (res.session != null) {
+                                listOf(res.session) + current.sessions.filterNot { it.id == res.session.id }
+                            } else {
+                                current.sessions
+                            },
+                        )
+                    }
+                    openSession(sessionId, silent = true)
+                    if (res.delivered) {
+                        startSessionContinuationPoll(sessionId, baselineAssistantCount)
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { current ->
+                        current.copy(
+                            isSendingPrompt = false,
+                            optimisticMessages = current.optimisticMessages.filterNot { it.stepIndex == optimistic.stepIndex },
+                        )
+                    }
+                    handleApiFailure(err, "Failed to send message")
+                }
+        }
+    }
+
+    private fun startSessionContinuationPoll(sessionId: String, baselineAssistantCount: Int) {
+        continuationPollJob?.cancel()
+        continuationPollJob = viewModelScope.launch {
+            repeat(12) {
+                delay(2000L)
+                if (_uiState.value.selectedSessionId != sessionId) return@launch
+                val creds = _uiState.value.credentials ?: return@launch
+                val detail = api.getSessionDetail(creds, sessionId, maxEvents = 200).getOrNull()
+                    ?: return@repeat
+                val assistantCount = detail.events.count { !it.role.equals("user", ignoreCase = true) }
+                _uiState.update { current ->
+                    if (current.selectedSessionId != sessionId) return@update current
+                    val mirroredTexts = buildSet {
+                        detail.events.filter { it.role.equals("user", ignoreCase = true) }
+                            .forEach { add(it.text.trim()) }
+                        detail.outbox.forEach { add(it.text.trim()) }
+                    }
+                    current.copy(
+                        selectedSessionDetail = detail,
+                        optimisticMessages = current.optimisticMessages.filterNot { mirroredTexts.contains(it.text.trim()) },
+                    )
+                }
+                val stillRunning = detail.activeStatus == "running" || detail.session.status == "running"
+                if (assistantCount > baselineAssistantCount && !stillRunning) {
+                    return@launch
+                }
+            }
+        }
+    }
+
+    fun updateSessionAnnotation(
+        sessionId: String,
+        title: String? = null,
+        pinned: Boolean? = null,
+        starred: Boolean? = null,
+        archived: Boolean? = null,
+    ) {
+        val creds = _uiState.value.credentials ?: return
+        viewModelScope.launch {
+            api.updateSession(
+                creds,
+                sessionId,
+                UpdateSessionRequest(
+                    title = title,
+                    pinned = pinned,
+                    starred = starred,
+                    archived = archived,
+                ),
+            ).onSuccess { res ->
+                val updated = res.session ?: return@onSuccess
+                _uiState.update { current ->
+                    val nextList = current.sessions.map { if (it.id == updated.id) updated else it }
+                    val nextProjectList = current.projectSessions.map { if (it.id == updated.id) updated else it }
+                    val nextDetail = current.selectedSessionDetail?.let { detail ->
+                        if (detail.session.id == updated.id) detail.copy(session = updated) else detail
+                    }
+                    current.copy(
+                        sessions = nextList,
+                        projectSessions = nextProjectList,
+                        selectedSessionDetail = nextDetail,
+                    )
+                }
+            }.onFailure { err ->
+                handleApiFailure(err, "Failed to update session")
+            }
+        }
+    }
+
+    fun deleteSession(sessionId: String, onDeleted: () -> Unit = {}) {
+        val creds = _uiState.value.credentials ?: return
+        viewModelScope.launch {
+            api.deleteSession(creds, sessionId)
+                .onSuccess {
+                    continuationPollJob?.cancel()
+                    _uiState.update { current ->
+                        current.copy(
+                            sessions = current.sessions.filterNot { it.id == sessionId },
+                            projectSessions = current.projectSessions.filterNot { it.id == sessionId },
+                            selectedSessionId = if (current.selectedSessionId == sessionId) null else current.selectedSessionId,
+                            selectedSessionDetail = if (current.selectedSessionId == sessionId) null else current.selectedSessionDetail,
+                            optimisticMessages = emptyList(),
+                            activeContinuationNote = null,
+                            bannerMessage = "Session deleted",
+                        )
+                    }
+                    onDeleted()
+                }
+                .onFailure { err ->
+                    handleApiFailure(err, "Failed to delete session")
+                }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Swarm Actions
+    // -----------------------------------------------------------------------
+
+    fun selectSwarm(swarmId: String) {
+        val creds = _uiState.value.credentials ?: return
+        _uiState.update {
+            it.copy(
+                selectedSwarmId = swarmId,
+                isLoadingSwarmDetail = true,
+                errorMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            api.getSwarmDetail(creds, swarmId)
+                .onSuccess { detail ->
+                    _uiState.update {
+                        it.copy(
+                            selectedSwarmDetail = detail,
+                            isLoadingSwarmDetail = false,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    handleApiFailure(err, "Failed to load swarm board")
+                    _uiState.update { it.copy(isLoadingSwarmDetail = false) }
+                }
+        }
+    }
+
+    fun closeSwarmDetail() {
+        _uiState.update {
+            it.copy(
+                selectedSwarmId = null,
+                selectedSwarmDetail = null,
+                isLoadingSwarmDetail = false,
+            )
+        }
+    }
+
+    fun postSwarmMessage(swarmId: String, text: String, target: String) {
+        val creds = _uiState.value.credentials ?: return
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSendingSwarmMessage = true, errorMessage = null) }
+            api.postSwarmMessage(
+                credentials = creds,
+                swarmId = swarmId,
+                text = cleanText,
+                target = target.ifBlank { "coordinator" },
+                dispatchConversation = true,
+            ).onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        isSendingSwarmMessage = false,
+                        bannerMessage = if (res.delivered) {
+                            "Relayed @$target message via Antigravity turn"
+                        } else {
+                            "Saved @$target message to bridge outbox"
+                        },
+                    )
+                }
+                selectSwarm(swarmId)
+            }.onFailure { err ->
+                handleApiFailure(err, "Failed to relay swarm message")
+                _uiState.update { it.copy(isSendingSwarmMessage = false) }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Control Actions (MCP & Devices)
+    // -----------------------------------------------------------------------
+
+    fun refreshMcpServers(serverName: String? = null) {
+        val creds = _uiState.value.credentials ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingMcp = true, errorMessage = null) }
+            api.refreshMcpServers(creds, serverName)
+                .onSuccess { res ->
+                    _uiState.update {
+                        it.copy(
+                            isRefreshingMcp = false,
+                            mcpServers = res.servers,
+                            bannerMessage = "MCP refreshed (${res.servers.count { s -> s.ready }}/${res.servers.size} ready)",
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    handleApiFailure(err, "MCP refresh failed")
+                    _uiState.update { it.copy(isRefreshingMcp = false) }
+                }
+        }
+    }
+
+    fun revokeDevice(deviceId: String) {
+        val creds = _uiState.value.credentials ?: return
+        viewModelScope.launch {
+            api.revokeDevice(creds, deviceId)
+                .onSuccess {
+                    if (deviceId == creds.deviceId) {
+                        unpair()
+                    } else {
+                        _uiState.update { current ->
+                            current.copy(
+                                devices = current.devices.map { d ->
+                                    if (d.deviceId == deviceId) d.copy(revoked = true) else d
+                                },
+                                bannerMessage = "Device revoked",
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    handleApiFailure(err, "Failed to revoke device")
+                }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Live SSE Stream Lifecycle
+    // -----------------------------------------------------------------------
+
+    private fun connectAndHydrate(creds: StoredCredentials) {
+        refreshAll()
+        startStream(creds)
+    }
+
+    private fun startStream(creds: StoredCredentials) {
+        stopStream()
+        _uiState.update {
+            it.copy(
+                streamState = if (reconnectAttempt > 0) {
+                    StreamConnectionState.RECONNECTING
+                } else {
+                    StreamConnectionState.CONNECTING
+                }
+            )
+        }
+
+        activeEventSource = api.openEventStream(
+            credentials = creds,
+            onOpen = {
+                reconnectAttempt = 0
+                _uiState.update { it.copy(streamState = StreamConnectionState.CONNECTED) }
+            },
+            onEvent = { event ->
+                viewModelScope.launch { ingestSseEvent(event) }
+            },
+            onFailure = { _, statusCode ->
+                viewModelScope.launch {
+                    if (statusCode == 401) {
+                        handleUnauthorizedRevocation()
+                    } else {
+                        scheduleReconnect(creds)
+                    }
+                }
+            },
+            onClosed = {
+                viewModelScope.launch { scheduleReconnect(creds) }
+            },
+        )
+    }
+
+    private fun scheduleReconnect(creds: StoredCredentials) {
+        if (_uiState.value.credentials?.deviceId != creds.deviceId) return
+        activeEventSource?.cancel()
+        activeEventSource = null
+        reconnectJob?.cancel()
+        val delayMs = (1500L * (1L shl reconnectAttempt.coerceAtMost(4))).coerceAtMost(20_000L)
+        reconnectAttempt += 1
+        _uiState.update { it.copy(streamState = StreamConnectionState.RECONNECTING) }
+        reconnectJob = viewModelScope.launch {
+            delay(delayMs)
+            val activeCreds = _uiState.value.credentials
+            if (activeCreds != null && activeCreds.deviceId == creds.deviceId) {
+                startStream(activeCreds)
+            }
+        }
+    }
+
+    private fun stopStream() {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        activeEventSource?.cancel()
+        activeEventSource = null
+        _uiState.update { it.copy(streamState = StreamConnectionState.DISCONNECTED) }
+    }
+
+    private fun ingestSseEvent(event: SseEvent) {
+        when (event) {
+            is SseEvent.OverviewUpdated -> {
+                warmCache.save(event.overview, _uiState.value.sessions)
+                _uiState.update { current ->
+                    current.copy(
+                        overview = event.overview,
+                        swarms = if (current.swarms.isEmpty() && event.overview.activeSwarms.isNotEmpty()) {
+                            event.overview.activeSwarms
+                        } else {
+                            current.swarms
+                        },
+                    )
+                }
+            }
+            is SseEvent.SessionUpdated -> {
+                val payload = event.payload
+                _uiState.update { current ->
+                    val updatedList = when {
+                        payload.action == "deleted" && !payload.id.isNullOrBlank() ->
+                            current.sessions.filterNot { it.id == payload.id }
+                        payload.session != null ->
+                            listOf(payload.session) + current.sessions.filterNot { it.id == payload.session.id }
+                        else -> current.sessions
+                    }
+                    val nextOverview = if (payload.counts != null && current.overview != null) {
+                        current.overview.copy(
+                            counts = payload.counts,
+                            activeSessions = payload.activeSessions ?: current.overview.activeSessions,
+                            updatedAt = payload.updatedAt ?: current.overview.updatedAt,
+                        )
+                    } else {
+                        current.overview
+                    }
+                    current.copy(sessions = updatedList, overview = nextOverview)
+                }
+                val openId = _uiState.value.selectedSessionId
+                if (openId != null && (payload.session?.id == openId || payload.action == "updated" || payload.action == "prompted")) {
+                    openSession(openId, silent = true)
+                }
+            }
+            is SseEvent.SwarmUpdated -> {
+                val payload = event.payload
+                if (!payload.activeSwarms.isNullOrEmpty()) {
+                    _uiState.update { current ->
+                        val merged = payload.activeSwarms +
+                            current.swarms.filterNot { existing ->
+                                payload.activeSwarms.any { it.id == existing.id }
+                            }
+                        current.copy(swarms = merged)
+                    }
+                }
+                val openSwarmId = _uiState.value.selectedSwarmId
+                if (openSwarmId != null && (payload.swarmId == null || payload.swarmId == openSwarmId)) {
+                    selectSwarm(openSwarmId)
+                }
+            }
+            is SseEvent.AlertReceived -> {
+                val alert = event.alert
+                _uiState.update { current ->
+                    val deduped = listOf(alert) + current.alerts.filterNot { it.id == alert.id }
+                    current.copy(alerts = deduped.take(100))
+                }
+                AntigravityMonitorService.postAlertNotification(
+                    context = getApplication(),
+                    title = alert.title,
+                    body = alert.body,
+                    severity = alert.severity,
+                    conversationId = alert.conversationId,
+                )
+            }
+            is SseEvent.Unknown -> Unit
+        }
+    }
+
+    private fun handleApiFailure(err: Throwable, fallback: String) {
+        if (err is UnauthorizedBridgeException) {
+            handleUnauthorizedRevocation()
+        } else {
+            _uiState.update { it.copy(errorMessage = err.message ?: fallback) }
+        }
+    }
+
+    private fun handleUnauthorizedRevocation() {
+        continuationPollJob?.cancel()
+        stopStream()
+        if (_uiState.value.backgroundMonitorActive) {
+            AntigravityMonitorService.stopMonitor(getApplication())
+        }
+        api.clearHttpCache()
+        warmCache.clear()
+        tokenStore.clear()
+        _uiState.update { current ->
+            AntigravityUiState(
+                darkTheme = current.darkTheme,
+                dynamicColor = current.dynamicColor,
+                pairingError = "This device token was revoked or expired. Scan a fresh QR code to pair again.",
+            )
+        }
+    }
+
+    private fun isValidProjectUuid(candidate: String): Boolean {
+        val trimmed = candidate.trim()
+        return trimmed.isNotEmpty() && !trimmed.startsWith("/") && !trimmed.contains('/') && !trimmed.contains('\\')
+    }
+
+    private fun matchSessionsForProject(allSessions: List<Session>, project: ProjectInfo): List<Session> {
+        val normPath = project.path.trimEnd('/').lowercase()
+        val normName = project.name.trim().lowercase()
+        val projUuid = project.projectId?.takeIf { isValidProjectUuid(it) }
+        val recentSet = project.recentSessionIds.toSet()
+
+        return allSessions.filter { s ->
+            (projUuid != null && s.projectId == projUuid) ||
+                (normPath.isNotEmpty() && s.workspacePath.orEmpty().trimEnd('/').lowercase() == normPath) ||
+                (normName.isNotEmpty() && s.projectName.orEmpty().trim().lowercase() == normName) ||
+                recentSet.contains(s.id)
+        }
+    }
+
+    private fun buildDeviceDisplayName(): String {
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        val combined = when {
+            model.isEmpty() -> "Android Device"
+            manufacturer.isEmpty() || model.startsWith(manufacturer, ignoreCase = true) -> model
+            else -> "$manufacturer $model"
+        }
+        return combined.replaceFirstChar { it.uppercaseChar() }.take(40)
+    }
+
+    override fun onCleared() {
+        continuationPollJob?.cancel()
+        stopStream()
+        super.onCleared()
+    }
+}

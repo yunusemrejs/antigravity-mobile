@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+title: "Antigravity Mobile"
+message: "If you use Antigravity Mobile in research, benchmarks, or developer tooling, please cite it using the metadata below."
+type: software
+version: "1.0.0"
+date-released: "2026-11-29"
+license: MIT
+authors:
+  - family-names: "Kara"
+    given-names: "Yunus Emre"
+    alias: "yunusemrejs"
+repository-code: "https://github.com/yunusemrejs/antigravity-mobile"
+url: "https://github.com/yunusemrejs/antigravity-mobile#readme"
+abstract: >-
+  Zero-config QR mobile control hub for Google Antigravity IDE. Pairs Android
+  devices (instant zero-install PWA or native Kotlin Jetpack Compose companion
+  app) over local Wi-Fi LAN, Cloudflare Quick Tunnel, or Tailscale to monitor
+  and steer Antigravity sessions, prompts, agent swarms, subagents, workspaces,
+  plugins, MCP servers, and real-time turn notifications without cloud accounts
+  or runtime npm dependencies.
+keywords:
+  - antigravity
+  - google-antigravity
+  - antigravity-plugin
+  - mcp-app
+  - model-context-protocol
+  - android
+  - kotlin
+  - jetpack-compose
+  - pwa
+  - qr-pairing
+  - agent-swarm
+  - developer-tools
