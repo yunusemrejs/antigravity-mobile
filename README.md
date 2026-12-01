@@ -12,7 +12,7 @@
 [![Antigravity MCP App](https://img.shields.io/badge/Antigravity-MCP%20App-6366f1?style=flat-square)](#architecture)
 [![Zero Runtime Dependencies](https://img.shields.io/badge/runtime%20deps-0-0f172a?style=flat-square)](./package.json)
 
-**TL;DR:** **Antigravity Mobile** lets you pair any Android phone with **Google Antigravity IDE** in one QR scan directly from Antigravity's Side Pane—using either the zero-install Android PWA or the native Kotlin Jetpack Compose companion app (100% OSI-clean Apache-2.0 stack). Monitor live sessions, dispatch follow-up prompts, steer agent swarms and subagents, inspect workspace Git status, manage plugins and MCP servers, and receive real-time turn alerts over opt-in Wi-Fi LAN or 4G/5G Cloudflare Quick Tunnel with **zero cloud accounts**, **zero telemetry**, and **zero runtime npm dependencies**.
+**Stop babysitting your agents at your desk.** Pair any Android phone with **Google Antigravity IDE** in one QR scan—via the zero-install PWA or native Kotlin Jetpack Compose app—to approve risky commands straight from Android notifications, inspect file-by-file git diffs, steer live sessions & agent swarms, and manage plugins/MCP over opt-in Wi-Fi LAN or flaky-5G-resilient Cloudflare Quick Tunnel with **zero cloud accounts**, **zero telemetry**, and **zero runtime npm dependencies**.
 
 > **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
 
