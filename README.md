@@ -1,7 +1,7 @@
 # Antigravity Mobile
 
 <p align="center">
-  <img src="./docs/assets/social-preview.png" alt="Antigravity Mobile — Android Remote Controller for Google Antigravity IDE showing live sessions, file diffs, agent swarms, and one-tap notification approvals" width="100%" />
+  <img src="./docs/assets/social-preview.png" alt="Antigravity Mobile — Android & iOS (PWA) Remote Controller for Google Antigravity IDE showing live sessions, file diffs, agent swarms, and notification approvals" width="100%" />
 </p>
 
 [![npm version](https://img.shields.io/npm/v/antigravity-mobile?style=flat-square&color=10b981)](https://www.npmjs.com/package/antigravity-mobile)
@@ -12,7 +12,7 @@
 [![Antigravity MCP App](https://img.shields.io/badge/Antigravity-MCP%20App-6366f1?style=flat-square)](#architecture)
 [![Zero Runtime Dependencies](https://img.shields.io/badge/runtime%20deps-0-0f172a?style=flat-square)](./package.json)
 
-**Never come back to a paused agent again.** Pair any Android phone with **Google Antigravity IDE** in one QR scan—via the zero-install PWA or native Kotlin Jetpack Compose app—to approve risky commands straight from Android notifications, inspect file-by-file git diffs, steer live sessions & agent swarms, and manage plugins/MCP over opt-in Wi-Fi LAN or flaky-5G-resilient Cloudflare Quick Tunnel with **zero cloud accounts**, **zero telemetry**, and **zero runtime npm dependencies**.
+**Never come back to a paused agent again.** Pair any **Android** (native Kotlin Jetpack Compose app or PWA) or **iOS** (zero-install Safari/Chrome PWA) phone with **Google Antigravity IDE** in one QR scan—approve risky commands straight from notifications, inspect file-by-file git diffs, steer live sessions & agent swarms, and manage plugins/MCP over opt-in Wi-Fi LAN or flaky-5G-resilient Cloudflare Quick Tunnel with **zero cloud accounts**, **zero telemetry**, and **zero runtime npm dependencies**.
 
 > **Trademark & Non-Affiliation Disclaimer:** Independent, unofficial open-source community tool (`MIT License`). Not affiliated with, endorsed by, or sponsored by Google LLC, Cloudflare Inc., or any other trademark holder. "Antigravity", "Android", and "Cloudflare" are trademarks of their respective owners, used solely for nominative compatibility.
 
