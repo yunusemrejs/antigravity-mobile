@@ -1106,6 +1106,68 @@ test("interactive notifications: live PreToolUse approval-wait, ask_question ans
     liveSseAbort.abort();
     assert.equal(gotNotifySessionPush, true, "internal/notify must push immediate session_update SSE for conversationId");
     assert.equal(gotTranscriptPush, true, "brain transcript.jsonl write must push debounced transcript_updated SSE");
+
+    // 9. Weak-5G Resilience: SSE Last-Event-ID replay + idempotent alert respond retry
+    const missedAlertRes = await fetch(`${bridge.localUrl}/api/v1/internal/notify`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        title: "Missed During 5G Dip",
+        body: "Run migrations on staging?",
+        kind: "question",
+        actionable: true,
+        options: ["Yes", "No"],
+        conversationId: "conv-5g-replay",
+      }),
+    }).then((r) => r.json());
+    assert.equal(missedAlertRes.ok, true);
+    const missedAlertId = missedAlertRes.alert.id;
+
+    // Reconnect SSE with Last-Event-ID: 1 -> must replay missed alert immediately
+    const replayAbort = new AbortController();
+    const replayRes = await fetch(`${bridge.localUrl}/api/v1/stream`, {
+      headers: { Authorization: `Bearer ${ex.token}`, "Last-Event-ID": "1" },
+      signal: replayAbort.signal,
+    });
+    assert.equal(replayRes.status, 200);
+    const replayReader = replayRes.body.getReader();
+    const replayDecoder = new TextDecoder();
+    let replayBuf = "";
+    let gotReplayedAlert = false;
+    const replayLoop = (async () => {
+      try {
+        while (true) {
+          const { done, value } = await replayReader.read();
+          if (done) break;
+          replayBuf += replayDecoder.decode(value, { stream: true });
+          if (replayBuf.includes(missedAlertId) && replayBuf.includes("Missed During 5G Dip")) {
+            gotReplayedAlert = true;
+            break;
+          }
+        }
+      } catch {
+        // aborted cleanly
+      }
+    })();
+    await Promise.race([replayLoop, new Promise((r) => setTimeout(r, 1500))]);
+    replayAbort.abort();
+    assert.equal(gotReplayedAlert, true, "SSE Last-Event-ID must replay alerts emitted while client was disconnected");
+
+    // Respond twice to the same alertId (simulating flaky-5G retry after dropped HTTP response)
+    const firstResp = await fetch(`${bridge.localUrl}/api/v1/alerts/${encodeURIComponent(missedAlertId)}/respond`, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: "answer", answer: "Yes" }),
+    }).then((r) => r.json());
+    assert.equal(firstResp.ok, true);
+
+    const retryResp = await fetch(`${bridge.localUrl}/api/v1/alerts/${encodeURIComponent(missedAlertId)}/respond`, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: "answer", answer: "Yes" }),
+    }).then((r) => r.json());
+    assert.equal(retryResp.ok, true);
+    assert.equal(retryResp.alreadyResolved, true, "Duplicate retry on already-resolved alert must return alreadyResolved=true cleanly");
   } finally {
     await bridge.close();
     await new Promise((r) => mockLs.close(r));

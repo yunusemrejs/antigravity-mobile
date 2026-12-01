@@ -57,7 +57,10 @@ const MAX_BODY_BYTES = 128 * 1024;
 const SSE_HEARTBEAT_MS = 10_000;
 const SSE_POLL_MS = 1_500;
 const BRAIN_WATCH_DEBOUNCE_MS = 150;
-const SERVICE_VERSION = "1.0.2";
+const MAX_SSE_HISTORY = 200;
+const SSE_HISTORY_TTL_MS = 10 * 60 * 1000;
+const SSE_REPLAYABLE_EVENTS = new Set(["alert", "alert_resolved", "session_update", "swarm_update"]);
+const SERVICE_VERSION = "1.0.3";
 export const PROMPT_RATE_LIMIT_MAX = 20;
 export const PROMPT_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 export const READ_CACHE_TTL_MS = 3_000;
@@ -267,6 +270,8 @@ export async function startBridgeServer(options = {}) {
 
   // SSE connected clients: Map<clientId, { res, deviceId, deviceName, connectedAt }>
   const sseClients = new Map();
+  // Bounded SSE replay buffer for flaky 4G/5G reconnects (`Last-Event-ID` / `?lastEventId=`)
+  const sseHistory = [];
   // Synchronous pending PreToolUse remote approvals: Map<approvalId, { alertId, resolve, timer, expiresAtMs }>
   const pendingApprovals = new Map();
   // Live session transition tracker (running -> idle/question/error) + 20s dedup window vs hook:stop
@@ -438,10 +443,20 @@ export async function startBridgeServer(options = {}) {
     res.end(text);
   }
 
+  function recordSseHistory(id, eventName, frame, alertId = null) {
+    if (!SSE_REPLAYABLE_EVENTS.has(eventName)) return;
+    const now = Date.now();
+    sseHistory.push({ id, eventName, frame, alertId, ts: now });
+    while (sseHistory.length > MAX_SSE_HISTORY || (sseHistory.length > 0 && now - sseHistory[0].ts > SSE_HISTORY_TTL_MS)) {
+      sseHistory.shift();
+    }
+  }
+
   function broadcastSse(eventName, payload) {
-    if (sseClients.size === 0) return;
     const id = ++sseSeq;
     const frame = `id: ${id}\nevent: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    recordSseHistory(id, eventName, frame, eventName === "alert" ? payload?.id || null : null);
+    if (sseClients.size === 0) return;
     for (const [cid, entry] of sseClients.entries()) {
       try {
         entry.res.write(frame);
@@ -1180,7 +1195,25 @@ export async function startBridgeServer(options = {}) {
       res.setHeader("X-Accel-Buffering", "no");
       res.writeHead(200);
       res.flushHeaders?.();
-      res.write(`retry: 2000\nevent: heartbeat\ndata: {"ts":${Date.now()}}\n\n`);
+      res.write(`retry: 1500\nevent: heartbeat\ndata: {"ts":${Date.now()}}\n\n`);
+
+      const lastEventIdHeader = req.headers["last-event-id"] || urlObj.searchParams.get("lastEventId") || "";
+      const lastEventId = Number.parseInt(String(lastEventIdHeader).trim(), 10);
+      const replayedAlertIds = new Set();
+      if (Number.isFinite(lastEventId) && lastEventId > 0) {
+        const now = Date.now();
+        const missed = sseHistory
+          .filter((ev) => ev.id > lastEventId && now - ev.ts <= SSE_HISTORY_TTL_MS)
+          .slice(-50);
+        for (const ev of missed) {
+          try {
+            res.write(ev.frame);
+            if (ev.alertId) replayedAlertIds.add(ev.alertId);
+          } catch {
+            break;
+          }
+        }
+      }
 
       const clientId = `sse_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       sseClients.set(clientId, {
@@ -1196,10 +1229,24 @@ export async function startBridgeServer(options = {}) {
         if (sseClients.size === 0) stopSseBackgroundLoops();
       });
 
-      // Push initial overview immediately so UI paints live state on connect
+      // Push initial overview + any still-pending actionable alerts immediately so flaky 5G
+      // reconnects never miss an active Approve/Deny or ask_question prompt.
       try {
         const devices = listDevices(dataDir).filter((d) => !d.revoked);
         const alerts = getAlerts(dataDir, 30);
+        const nowMs = Date.now();
+        for (const a of alerts) {
+          if (
+            a?.id &&
+            a.actionable &&
+            a.status === "pending" &&
+            !replayedAlertIds.has(a.id) &&
+            (!a.expiresAt || Date.parse(a.expiresAt) > nowMs)
+          ) {
+            const aid = ++sseSeq;
+            res.write(`id: ${aid}\nevent: alert\ndata: ${JSON.stringify(a)}\n\n`);
+          }
+        }
         const overview = await client.getOverview({
           hostName,
           devicesCount: devices.length,
@@ -1556,6 +1603,21 @@ export async function startBridgeServer(options = {}) {
       const alert = getAlertById(dataDir, alertId);
       if (!alert) {
         return sendJson(req, res, 404, { ok: false, error: `Alert not found: ${alertId}` });
+      }
+
+      // Idempotency guard for flaky cellular retries: if an earlier request already resolved
+      // this alert (and only the HTTP response packet dropped on 5G), return 200 without duplicating work.
+      if (alert.resolution && (alert.status === "resolved" || alert.status === "dismissed")) {
+        return sendJson(req, res, 200, {
+          ok: true,
+          alreadyResolved: true,
+          alert,
+          decision: alert.resolution.decision || null,
+          deliveryMode: alert.resolution.deliveryMode || "already_resolved",
+          delivered: true,
+          conversationId: alert.resolution.conversationId || alert.conversationId || null,
+          note: "Already handled on an earlier request.",
+        });
       }
 
       const body = await readJsonBody(req);

@@ -4,6 +4,14 @@ All notable changes to **Antigravity Mobile** (`yunusemrejs/antigravity-mobile`)
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-12-01
+
+### Added & Improved
+- **Weak-5G & Spotty Cellular Quick Tunnel Resilience (`server/`, `android/`, `mobile-web/`):**
+  - **Zero-Loss SSE Replay (`Last-Event-ID` + Pending Approval Catch-Up):** Added a bounded in-memory SSE replay ring buffer (`MAX_SSE_HISTORY = 200`, 10-minute TTL) in `server/bridge-http.mjs` for `alert`, `alert_resolved`, `session_update`, and `swarm_update` events. Reconnecting with `Last-Event-ID` (native Android) or `?lastEventId=` (PWA) immediately replays up to 50 missed events and automatically re-delivers any still-pending unexpired `Approve/Deny` or `ask_question` prompts so brief 5G dead zones, elevators, or cell handoffs never lose an alert.
+  - **Idempotent Flaky-5G Retries for Notification Approvals & Reads:** Added jittered exponential retry in `BridgeApiClient.kt` and `mobile-web/app.js` (`3` retries on idempotent `POST /api/v1/alerts/:id/respond`, `2` retries on safe `GET` requests across transient socket resets, timeouts, and Cloudflare `408`/`502`/`503`/`504` blips, plus a `20s` PWA request timeout) paired with a server-side idempotency guard on `POST /api/v1/alerts/:id/respond` returning `200 { ok: true, alreadyResolved: true }` if an earlier request already succeeded before the cellular response packet dropped.
+  - **Automatic Post-Drop State Resync & Jittered Reconnects:** Both `AntigravityViewModel.kt`, `AntigravityMonitorService.kt`, and `mobile-web/app.js` (`agm-pwa-v15`) now track `lastEventId`, use faster jittered reconnect backoff (`1s` → `15s`), and automatically resync sessions, active swarms, and pending alerts whenever SSE reconnects after a signal drop.
+
 ## [1.0.2] - 2026-11-30
 
 ### Fixed

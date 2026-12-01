@@ -63,6 +63,8 @@ class AntigravityMonitorService : Service() {
     @Volatile
     private var lastActivityMs: Long = 0L
     @Volatile
+    private var lastSseEventId: String? = null
+    @Volatile
     private var currentHostName: String = "Antigravity Host"
     private var networkCallbackRegistered: Boolean = false
 
@@ -166,6 +168,8 @@ class AntigravityMonitorService : Service() {
         disconnectBackgroundStream()
         activeEventSource = api.openEventStream(
             credentials = creds,
+            lastEventId = lastSseEventId,
+            onEventId = { id -> lastSseEventId = id },
             onOpen = {
                 reconnectAttempt = 0
                 lastActivityMs = System.currentTimeMillis()
@@ -215,7 +219,8 @@ class AntigravityMonitorService : Service() {
         activeEventSource?.cancel()
         activeEventSource = null
         reconnectJob?.cancel()
-        val delayMs = (1500L * (1L shl reconnectAttempt.coerceAtMost(4))).coerceAtMost(20_000L)
+        val baseDelay = (1000L * (1L shl reconnectAttempt.coerceAtMost(4))).coerceAtMost(15_000L)
+        val delayMs = baseDelay + kotlin.random.Random.nextLong(100L, 550L)
         reconnectAttempt += 1
         reconnectJob = serviceScope.launch {
             delay(delayMs)

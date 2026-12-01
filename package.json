@@ -1,6 +1,6 @@
 {
   "name": "antigravity-mobile",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Unofficial open-source QR mobile controller for Antigravity — monitor & steer sessions, swarms, subagents, projects, plugins & MCP from Android.",
   "type": "module",
   "license": "MIT",

@@ -1051,7 +1051,11 @@ async function exchangePairing({ baseUrl, code, deviceName, hostNameHint = '' })
   return auth;
 }
 
-/* ==================== AUTHENTICATED REST CLIENT (ETag / 304) ==================== */
+/* ==================== AUTHENTICATED REST CLIENT (ETag / 304 + Flaky-5G Retry) ==================== */
+function isRetryableHttpStatus(status) {
+  return status === 408 || status === 502 || status === 503 || status === 504;
+}
+
 async function apiFetch(path, options = {}) {
   if (!state.auth?.token || !state.auth?.baseUrl) {
     throw new Error('Not paired with bridge.');
@@ -1059,6 +1063,16 @@ async function apiFetch(path, options = {}) {
   const method = String(options.method || 'GET').toUpperCase();
   const isGet = method === 'GET';
   if (!isGet) etagCache.clear();
+
+  const isIdempotentAlertRespond = method === 'POST' && /^\/api\/v1\/alerts\/[^/]+\/respond/.test(path);
+  const maxRetries = options.maxRetries !== undefined
+    ? Number(options.maxRetries)
+    : isIdempotentAlertRespond
+      ? 3
+      : isGet
+        ? 2
+        : 0;
+  const timeoutMs = Number(options.timeoutMs) || 20000;
 
   const cachedEntry = isGet && !options.skipEtag ? etagCache.get(path) : null;
   const url = `${state.auth.baseUrl}${path}`;
@@ -1069,43 +1083,74 @@ async function apiFetch(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  const res = await fetch(url, { ...options, headers });
-
-  if (res.status === 304 && cachedEntry) {
-    return cachedEntry.data;
-  }
-
-  if (res.status === 401) {
-    handleUnauthorized();
-    throw new Error('Session expired or device revoked.');
-  }
-
-  let data = null;
-  const contentType = res.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = !options.signal ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    let res;
     try {
-      data = await res.json();
-    } catch {
-      data = null;
+      res = await fetch(url, {
+        ...options,
+        headers,
+        signal: options.signal || controller?.signal,
+      });
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      lastErr = err?.name === 'AbortError'
+        ? new Error('Connection timed out on slow network. Retrying…')
+        : err;
+      if (attempt < maxRetries && !options.signal?.aborted) {
+        const backoff = Math.round(450 * (2 ** attempt) + 80 + Math.random() * 220);
+        await new Promise((r) => setTimeout(r, backoff));
+        continue;
+      }
+      throw lastErr;
     }
-  } else {
-    const text = await res.text().catch(() => '');
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = { raw: text };
-    }
-  }
+    if (timer) clearTimeout(timer);
 
-  if (!res.ok) {
-    const msg = data?.error || data?.message || `Request failed (HTTP ${res.status})`;
-    throw new Error(msg);
+    if (res.status === 304 && cachedEntry) {
+      return cachedEntry.data;
+    }
+
+    if (res.status === 401) {
+      handleUnauthorized();
+      throw new Error('Session expired or device revoked.');
+    }
+
+    if (isRetryableHttpStatus(res.status) && attempt < maxRetries) {
+      const backoff = Math.round(450 * (2 ** attempt) + 80 + Math.random() * 220);
+      await new Promise((r) => setTimeout(r, backoff));
+      continue;
+    }
+
+    let data = null;
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+    } else {
+      const text = await res.text().catch(() => '');
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = { raw: text };
+      }
+    }
+
+    if (!res.ok) {
+      const msg = data?.error || data?.message || `Request failed (HTTP ${res.status})`;
+      throw new Error(msg);
+    }
+    if (isGet) {
+      const etag = res.headers.get('etag');
+      if (etag) etagCache.set(path, { etag, data });
+    }
+    return data;
   }
-  if (isGet) {
-    const etag = res.headers.get('etag');
-    if (etag) etagCache.set(path, { etag, data });
-  }
-  return data;
+  throw lastErr || new Error('Bridge request failed.');
 }
 
 async function checkBridgeHealth({ notify = false } = {}) {
@@ -1553,6 +1598,8 @@ function setSseStatus(status) {
 }
 
 let lastSseActivityAt = 0;
+let lastSseEventId = '';
+let hasConnectedSseOnce = false;
 let sseWatchdogTimer = null;
 
 function stopSseWatchdog() {
@@ -1586,7 +1633,8 @@ function connectSse() {
 
   setSseStatus(navigator.onLine === false ? 'offline' : 'connecting');
 
-  const streamUrl = `${state.auth.baseUrl}/api/v1/stream?token=${encodeURIComponent(state.auth.token)}`;
+  const lastIdParam = lastSseEventId ? `&lastEventId=${encodeURIComponent(lastSseEventId)}` : '';
+  const streamUrl = `${state.auth.baseUrl}/api/v1/stream?token=${encodeURIComponent(state.auth.token)}${lastIdParam}`;
   try {
     eventSource = new EventSource(streamUrl);
   } catch {
@@ -1596,10 +1644,20 @@ function connectSse() {
   }
 
   eventSource.onopen = () => {
-    sseRetryDelay = 1200;
+    const isReconnect = hasConnectedSseOnce;
+    hasConnectedSseOnce = true;
+    sseRetryDelay = 1000;
     lastSseActivityAt = Date.now();
     setSseStatus('live');
     startSseWatchdog();
+    if (isReconnect) {
+      syncAll({ silent: true }).catch(() => undefined);
+      if (state.activeView === 'chat' && state.openSessionId && state.openSessionId !== '__pending__') {
+        scheduleSessionDetailRefresh(state.openSessionId);
+      } else if (state.activeView === 'swarm-room' && state.openSwarmId) {
+        loadSwarmDetail(state.openSwarmId, { silent: true }).catch(() => undefined);
+      }
+    }
   };
 
   eventSource.onerror = () => {
@@ -1611,8 +1669,9 @@ function connectSse() {
     scheduleSseReconnect();
   };
 
-  const handleEventPayload = (eventType, rawData) => {
+  const handleEventPayload = (eventType, rawData, evObj = null) => {
     lastSseActivityAt = Date.now();
+    if (evObj?.lastEventId) lastSseEventId = String(evObj.lastEventId);
     setSseStatus('live');
     if (eventType === 'heartbeat') return;
     state.lastSyncAt = Date.now();
@@ -1710,17 +1769,18 @@ function connectSse() {
     }
   };
 
-  eventSource.onmessage = (ev) => handleEventPayload('message', ev.data);
+  eventSource.onmessage = (ev) => handleEventPayload('message', ev.data, ev);
   for (const name of ['overview', 'session_update', 'swarm_update', 'alert', 'alert_resolved', 'connected', 'heartbeat']) {
-    eventSource.addEventListener(name, (ev) => handleEventPayload(name, ev.data));
+    eventSource.addEventListener(name, (ev) => handleEventPayload(name, ev.data, ev));
   }
 }
 
 function scheduleSseReconnect() {
   if (!state.auth) return;
   if (sseRetryTimer) clearTimeout(sseRetryTimer);
-  const delay = sseRetryDelay;
-  sseRetryDelay = Math.min(20000, Math.round(sseRetryDelay * 1.7));
+  const jitter = Math.round(100 + Math.random() * 450);
+  const delay = sseRetryDelay + jitter;
+  sseRetryDelay = Math.min(15000, Math.round(sseRetryDelay * 1.6));
   sseRetryTimer = setTimeout(() => connectSse(), delay);
 }
 

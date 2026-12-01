@@ -49,7 +49,7 @@ const PLUGIN_ALLOWLIST = [
 
 function getPackageVersion() {
   const pkg = readJsonSafe(path.join(PKG_ROOT, "package.json"), {});
-  return pkg?.version || "1.0.2";
+  return pkg?.version || "1.0.3";
 }
 
 function getHarnesses(cwd) {

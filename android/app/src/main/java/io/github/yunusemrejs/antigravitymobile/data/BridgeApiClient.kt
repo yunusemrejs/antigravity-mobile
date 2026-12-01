@@ -444,6 +444,7 @@ class BridgeApiClient(
             path = "/api/v1/alerts/${encodeSegment(alertId)}/respond",
             token = credentials.token,
             bodyJson = json.encodeToString(request),
+            maxRetries = 3,
         )
 
     // -----------------------------------------------------------------------
@@ -456,14 +457,19 @@ class BridgeApiClient(
         onEvent: (SseEvent) -> Unit,
         onFailure: (Throwable?, Int?) -> Unit,
         onClosed: () -> Unit,
+        lastEventId: String? = null,
+        onEventId: (String) -> Unit = {},
     ): EventSource {
         val streamUrl = buildUrl(credentials.baseUrl, "/api/v1/stream", emptyMap())
-        val request = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url(streamUrl)
             .header("Authorization", "Bearer ${credentials.token}")
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-cache")
-            .build()
+        if (!lastEventId.isNullOrBlank()) {
+            reqBuilder.header("Last-Event-ID", lastEventId)
+        }
+        val request = reqBuilder.build()
 
         val listener = object : EventSourceListener() {
             override fun onOpen(eventSource: EventSource, response: Response) {
@@ -476,6 +482,9 @@ class BridgeApiClient(
                 type: String?,
                 data: String,
             ) {
+                if (!id.isNullOrBlank()) {
+                    onEventId(id)
+                }
                 if (data.isBlank()) return
                 SseEvent.decode(type, data, json).onSuccess(onEvent)
             }
@@ -493,8 +502,11 @@ class BridgeApiClient(
     }
 
     // -----------------------------------------------------------------------
-    // Internal HTTP Execution
+    // Internal HTTP Execution (with Flaky-5G Jittered Retry for Safe/Idempotent Calls)
     // -----------------------------------------------------------------------
+
+    private fun isRetryableHttpCode(code: Int): Boolean =
+        code == 408 || code == 502 || code == 503 || code == 504
 
     private suspend inline fun <reified T> executeJson(
         method: String,
@@ -505,76 +517,92 @@ class BridgeApiClient(
         bodyJson: String? = null,
         extraHeaders: Map<String, String> = emptyMap(),
         httpClient: OkHttpClient = restClient,
+        maxRetries: Int = if (method == "GET") 2 else 0,
     ): Result<T> = withContext(Dispatchers.IO) {
-        val result = runCatching {
-            val normalizedBase = PairingUriParser.normalizeBaseUrl(baseUrl).getOrThrow()
-            val url = buildUrl(normalizedBase, path, queryParams)
-            val requestBody = when {
-                bodyJson != null -> bodyJson.toRequestBody(jsonMediaType)
-                method == "POST" || method == "PATCH" || method == "PUT" -> "{}".toRequestBody(jsonMediaType)
-                else -> null
-            }
-
-            val builder = Request.Builder()
-                .url(url)
-                .header("Accept", "application/json")
-                .method(method, requestBody)
-
-            if (!token.isNullOrBlank()) {
-                builder.header("Authorization", "Bearer $token")
-            }
-            val cachedEntry = if (method == "GET") etagCache[url] else null
-            if (cachedEntry != null) {
-                builder.header("If-None-Match", cachedEntry.etag)
-            }
-            for ((k, v) in extraHeaders) {
-                builder.header(k, v)
-            }
-
-            if (method != "GET") {
-                etagCache.clear()
-            }
-
-            val call = httpClient.newCall(builder.build())
-            val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-                if (cause is CancellationException) {
-                    call.cancel()
+        var lastError: Throwable? = null
+        val totalAttempts = maxRetries.coerceIn(0, 4) + 1
+        for (attempt in 0 until totalAttempts) {
+            val result = runCatching {
+                val normalizedBase = PairingUriParser.normalizeBaseUrl(baseUrl).getOrThrow()
+                val url = buildUrl(normalizedBase, path, queryParams)
+                val requestBody = when {
+                    bodyJson != null -> bodyJson.toRequestBody(jsonMediaType)
+                    method == "POST" || method == "PATCH" || method == "PUT" -> "{}".toRequestBody(jsonMediaType)
+                    else -> null
                 }
-            }
-            try {
-                call.execute().use { response ->
-                    if (response.code == 304 && cachedEntry != null) {
-                        return@use json.decodeFromString<T>(cachedEntry.body)
+
+                val builder = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .method(method, requestBody)
+
+                if (!token.isNullOrBlank()) {
+                    builder.header("Authorization", "Bearer $token")
+                }
+                val cachedEntry = if (method == "GET") etagCache[url] else null
+                if (cachedEntry != null) {
+                    builder.header("If-None-Match", cachedEntry.etag)
+                }
+                for ((k, v) in extraHeaders) {
+                    builder.header(k, v)
+                }
+
+                if (method != "GET") {
+                    etagCache.clear()
+                }
+
+                val call = httpClient.newCall(builder.build())
+                val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) {
+                        call.cancel()
                     }
-                    val rawBody = response.body?.string().orEmpty()
-                    if (response.code == 401) {
-                        etagCache.clear()
-                        val serverMsg = parseErrorMessage(rawBody)
-                        throw UnauthorizedBridgeException(serverMsg ?: "Unauthorized (HTTP 401)")
-                    }
-                    if (!response.isSuccessful) {
-                        val serverMsg = parseErrorMessage(rawBody)
-                        throw BridgeHttpException(
-                            response.code,
-                            serverMsg ?: "Bridge request failed (HTTP ${response.code})",
-                        )
-                    }
-                    if (method == "GET") {
-                        val responseEtag = response.header("ETag")
-                        if (!responseEtag.isNullOrBlank() && rawBody.isNotBlank()) {
-                            if (etagCache.size > 48) etagCache.clear()
-                            etagCache[url] = CachedEtagEntry(responseEtag, rawBody)
+                }
+                try {
+                    call.execute().use { response ->
+                        if (response.code == 304 && cachedEntry != null) {
+                            return@use json.decodeFromString<T>(cachedEntry.body)
                         }
+                        val rawBody = response.body?.string().orEmpty()
+                        if (response.code == 401) {
+                            etagCache.clear()
+                            val serverMsg = parseErrorMessage(rawBody)
+                            throw UnauthorizedBridgeException(serverMsg ?: "Unauthorized (HTTP 401)")
+                        }
+                        if (!response.isSuccessful) {
+                            val serverMsg = parseErrorMessage(rawBody)
+                            throw BridgeHttpException(
+                                response.code,
+                                serverMsg ?: "Bridge request failed (HTTP ${response.code})",
+                            )
+                        }
+                        if (method == "GET") {
+                            val responseEtag = response.header("ETag")
+                            if (!responseEtag.isNullOrBlank() && rawBody.isNotBlank()) {
+                                if (etagCache.size > 48) etagCache.clear()
+                                etagCache[url] = CachedEtagEntry(responseEtag, rawBody)
+                            }
+                        }
+                        json.decodeFromString<T>(rawBody)
                     }
-                    json.decodeFromString<T>(rawBody)
+                } finally {
+                    cancelHandle?.dispose()
                 }
-            } finally {
-                cancelHandle?.dispose()
             }
+            if (result.isSuccess) return@withContext result
+            val ex = result.exceptionOrNull()
+            if (ex is CancellationException) throw ex
+            lastError = ex
+            val canRetry = attempt + 1 < totalAttempts && (
+                ex is IOException ||
+                    (ex is BridgeHttpException && isRetryableHttpCode(ex.statusCode))
+                )
+            if (!canRetry) {
+                return@withContext result
+            }
+            val backoffMs = (450L * (1L shl attempt)) + kotlin.random.Random.nextLong(80L, 280L)
+            kotlinx.coroutines.delay(backoffMs)
         }
-        val ex = result.exceptionOrNull()
-        if (ex is CancellationException) throw ex
-        result
+        Result.failure(lastError ?: IOException("Bridge request failed"))
     }
 
     private fun parseErrorMessage(rawBody: String): String? {

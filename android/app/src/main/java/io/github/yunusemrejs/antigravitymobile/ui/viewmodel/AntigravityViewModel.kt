@@ -209,6 +209,10 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
     private var reconnectAttempt: Int = 0
     @Volatile
     private var lastSseActivityMs: Long = 0L
+    @Volatile
+    private var lastSseEventId: String? = null
+    @Volatile
+    private var hasConnectedStreamOnce: Boolean = false
     private var networkCallbackRegistered: Boolean = false
     private val connectivityManager: ConnectivityManager? =
         application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -382,6 +386,8 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         api.clearHttpCache()
         warmCache.clear()
         tokenStore.clear()
+        lastSseEventId = null
+        hasConnectedStreamOnce = false
         _uiState.value = AntigravityUiState(
             darkTheme = _uiState.value.darkTheme,
             dynamicColor = _uiState.value.dynamicColor,
@@ -1372,10 +1378,22 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
 
         activeEventSource = api.openEventStream(
             credentials = creds,
+            lastEventId = lastSseEventId,
+            onEventId = { id -> lastSseEventId = id },
             onOpen = {
+                val isReconnect = hasConnectedStreamOnce
+                hasConnectedStreamOnce = true
                 reconnectAttempt = 0
                 lastSseActivityMs = System.currentTimeMillis()
                 _uiState.update { it.copy(streamState = StreamConnectionState.CONNECTED) }
+                if (isReconnect) {
+                    // Catch up any missed sessions, swarms, or alerts after a spotty 5G dead zone
+                    viewModelScope.launch {
+                        refreshAll()
+                        _uiState.value.selectedSessionId?.let(::scheduleSilentSessionRefresh)
+                        _uiState.value.selectedSwarmId?.let(::selectSwarm)
+                    }
+                }
             },
             onEvent = { event ->
                 lastSseActivityMs = System.currentTimeMillis()
@@ -1401,7 +1419,8 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         activeEventSource?.cancel()
         activeEventSource = null
         reconnectJob?.cancel()
-        val delayMs = (1500L * (1L shl reconnectAttempt.coerceAtMost(4))).coerceAtMost(20_000L)
+        val baseDelay = (1000L * (1L shl reconnectAttempt.coerceAtMost(4))).coerceAtMost(15_000L)
+        val delayMs = baseDelay + kotlin.random.Random.nextLong(100L, 550L)
         reconnectAttempt += 1
         _uiState.update { it.copy(streamState = StreamConnectionState.RECONNECTING) }
         reconnectJob = viewModelScope.launch {
@@ -1615,6 +1634,8 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
         api.clearHttpCache()
         warmCache.clear()
         tokenStore.clear()
+        lastSseEventId = null
+        hasConnectedStreamOnce = false
         _uiState.update { current ->
             AntigravityUiState(
                 darkTheme = current.darkTheme,
