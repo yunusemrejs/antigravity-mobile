@@ -1,7 +1,7 @@
 # Antigravity Mobile
 
 <p align="center">
-  <img src="./docs/assets/social-preview.svg" alt="Antigravity Mobile — QR Android Remote Controller for Google Antigravity IDE with Live Sessions, Swarms, Subagents, and MCP Servers" width="100%" />
+  <img src="./docs/assets/social-preview.png" alt="Antigravity Mobile — Android Remote Controller for Google Antigravity IDE showing live sessions, file diffs, agent swarms, and one-tap notification approvals" width="100%" />
 </p>
 
 [![npm version](https://img.shields.io/npm/v/antigravity-mobile?style=flat-square&color=10b981)](https://www.npmjs.com/package/antigravity-mobile)

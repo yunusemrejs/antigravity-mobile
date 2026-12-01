@@ -47,12 +47,11 @@ Apply all 20 topics in **Repository Settings -> About -> Topics**:
 
 ## 2. Social Preview Image (`1280x640`)
 
-A bespoke, zero-external-asset 1280×640 vector banner is committed at [`docs/assets/social-preview.svg`](./assets/social-preview.svg). Export it to PNG at `1280x640` (e.g. via `rsvg-convert -w 1280 -h 640 docs/assets/social-preview.svg -o social-preview.png` or Chrome/Playwright screenshot) and upload under **Repository Settings -> General -> Social preview**:
+A clean, high-resolution `1280x640` PNG banner featuring real live Android screenshots is committed at [`docs/assets/social-preview.png`](./assets/social-preview.png) (`@2x` supersampled, `< 500 KB`). Upload it directly under **Repository Settings -> General -> Social preview**:
 
-- **Canvas:** `1280 x 640 px` PNG (sRGB), safe margin `64 px` on all edges.
-- **Background:** Deep obsidian `#090B10` -> `#111524` with subtle radial indigo/copper/emerald telemetry glows and faint 32px technical grid.
-- **Left Editorial Column:** `OPEN SOURCE · MIT · ZERO RUNTIME DEPS · SSE` status pill, bold `Antigravity Mobile` title with copper-to-indigo accent, 2-line subtitle, `$ npx -y antigravity-mobile install` terminal bar, 3 capability pills (`Instant PWA + Kotlin APK`, `LAN & 4G/5G Tunnel`, `Git Diff + Models`), and `github.com/yunusemrejs/antigravity-mobile · Yunus Emre Kara · MIT 2026` footer.
-- **Right Dual-Device Showcase:** Overlapping Antigravity IDE `Mobile Control` QR Side Pane card (`LS READY`, `PAIR · 04:58 TTL`, crisp vector QR, `K7M2-9P4Q`) connected to an Android Mission Control phone frame showing Live SSE, 3-second "Right Now" Pulse, active Swarm worker chips, collapsible tool pill, and 1-tap Quick Prompt chips.
+- **Canvas:** `1280 x 640 px` PNG (sRGB), obsidian dark background with subtle emerald ambient glow.
+- **Left Column:** Unified Antigravity Mobile obsidian/emerald mark (`assets/logo.svg`), `ANDROID + MCP APP` eyebrow, bold `Antigravity Mobile` wordmark, concise 2-line subtitle, `$ npx -y antigravity-mobile install` pill, and quiet `Open Source · MIT · Local-First · Zero Cloud` footer.
+- **Right Showcase:** Two layered hardware phone frames displaying real live screenshots — Live Session + Swarm (`03-session-detail-prompt.png`) in front and File-by-File Git Diff (`06-files-changed-diff.png`) behind.
 
 ---
 
