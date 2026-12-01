@@ -682,6 +682,25 @@
       </div>
     </div>
 
+    <!-- ==================== SHEET: FILE & IMAGE VIEWER ==================== -->
+    <div id="modal-file-preview" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="file-preview-title" hidden>
+      <div class="sheet sheet-file-preview">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <div class="diff-sheet-head-copy">
+            <h2 id="file-preview-title" class="sheet-title">File Preview</h2>
+            <div id="file-preview-sub" class="sheet-subtitle mono"></div>
+          </div>
+          <div class="diff-sheet-head-actions">
+            <button type="button" id="btn-file-preview-copy" class="btn btn-secondary btn-xs btn-pill" hidden>Copy</button>
+            <button type="button" class="icon-btn icon-btn-sm" data-close-modal="modal-file-preview" aria-label="Close">&times;</button>
+          </div>
+        </div>
+        <div id="file-preview-meta" class="fp-meta-bar" hidden></div>
+        <div id="file-preview-body" class="fp-body"></div>
+      </div>
+    </div>
+
     <!-- ==================== MODAL: RENAME CHAT ==================== -->
     <div id="modal-rename" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-rename-title" hidden>
       <div class="sheet">

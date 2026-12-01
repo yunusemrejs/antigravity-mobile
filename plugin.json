@@ -1,7 +1,7 @@
 {
   "name": "antigravity-mobile",
   "displayName": "Antigravity Mobile",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Unofficial open-source Android remote controller for Antigravity: pair via QR code (instant PWA or native Kotlin app) over Wi-Fi LAN or opt-in Cloudflare Tunnel to monitor sessions, prompts, swarms, subagents, projects, plugins, and MCP servers.",
   "author": {
     "name": "Yunus Emre Kara",

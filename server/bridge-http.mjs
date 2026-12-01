@@ -60,7 +60,7 @@ const BRAIN_WATCH_DEBOUNCE_MS = 150;
 const MAX_SSE_HISTORY = 200;
 const SSE_HISTORY_TTL_MS = 10 * 60 * 1000;
 const SSE_REPLAYABLE_EVENTS = new Set(["alert", "alert_resolved", "session_update", "swarm_update"]);
-const SERVICE_VERSION = "1.0.3";
+const SERVICE_VERSION = "1.0.4";
 export const PROMPT_RATE_LIMIT_MAX = 20;
 export const PROMPT_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 export const READ_CACHE_TTL_MS = 3_000;
@@ -1170,7 +1170,8 @@ export async function startBridgeServer(options = {}) {
 
     // 4. All remaining /api/v1/* endpoints require Bearer device auth
     const isStreamRoute = method === "GET" && pathname === "/api/v1/stream";
-    const device = authenticateRequest(req, urlObj, isStreamRoute);
+    const isRawFileRoute = method === "GET" && pathname === "/api/v1/files/raw";
+    const device = authenticateRequest(req, urlObj, isStreamRoute || isRawFileRoute);
     if (!device) {
       return sendJson(
         req,
@@ -1441,6 +1442,36 @@ export async function startBridgeServer(options = {}) {
         }
         return sendJson(req, res, result.status || (result.ok ? 200 : 500), result);
       }
+    }
+
+    // 9b. Safe Local File & Image Viewer: GET /api/v1/files and GET /api/v1/files/raw
+    if (method === "GET" && pathname === "/api/v1/files") {
+      const targetPath = urlObj.searchParams.get("path") || "";
+      const startLine = urlObj.searchParams.get("startLine");
+      const endLine = urlObj.searchParams.get("endLine");
+      const result = client.readLocalFilePreview(targetPath, { startLine, endLine });
+      if (result.ok) {
+        return sendJsonArtifact(req, res, 200, makeJsonArtifact(result));
+      }
+      return sendJson(req, res, result.status || 400, result);
+    }
+
+    if (isRawFileRoute) {
+      const targetPath = urlObj.searchParams.get("path") || "";
+      const result = client.readLocalRawFile(targetPath);
+      if (!result.ok) {
+        return sendJson(req, res, result.status || 404, result);
+      }
+      applyCommonHeaders(req, res);
+      res.setHeader("Content-Type", result.mimeType);
+      res.setHeader("Content-Length", String(result.buffer.length));
+      res.setHeader("Cache-Control", "private, max-age=300");
+      if (result.isSvg) {
+        res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
+      }
+      res.writeHead(200);
+      res.end(result.buffer);
+      return;
     }
 
     // 10. Swarms (SWR 3s TTL + Gzip + ETag/304)

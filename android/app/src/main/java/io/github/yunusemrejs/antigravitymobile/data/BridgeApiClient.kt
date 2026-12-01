@@ -433,6 +433,61 @@ class BridgeApiClient(
             token = credentials.token,
         )
 
+    suspend fun getFilePreview(
+        credentials: StoredCredentials,
+        path: String,
+        startLine: Int? = null,
+        endLine: Int? = null,
+    ): Result<FilePreviewResponse> {
+        val params = buildMap {
+            put("path", path)
+            if (startLine != null && startLine > 0) put("startLine", startLine.toString())
+            if (endLine != null && endLine > 0) put("endLine", endLine.toString())
+        }
+        return executeJson(
+            method = "GET",
+            baseUrl = credentials.baseUrl,
+            path = "/api/v1/files",
+            queryParams = params,
+            token = credentials.token,
+        )
+    }
+
+    suspend fun fetchRawFileBytes(
+        credentials: StoredCredentials,
+        path: String,
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        var lastError: Throwable? = null
+        for (attempt in 0..2) {
+            val res = runCatching {
+                val normalizedBase = PairingUriParser.normalizeBaseUrl(credentials.baseUrl).getOrThrow()
+                val url = buildUrl(normalizedBase, "/api/v1/files/raw", mapOf("path" to path))
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer ${credentials.token}")
+                    .get()
+                    .build()
+                restClient.newCall(req).execute().use { response ->
+                    if (response.code == 401) {
+                        throw UnauthorizedBridgeException("Unauthorized (HTTP 401)")
+                    }
+                    if (!response.isSuccessful) {
+                        throw BridgeHttpException(response.code, "Image load failed (HTTP ${response.code})")
+                    }
+                    response.body?.bytes() ?: ByteArray(0)
+                }
+            }
+            if (res.isSuccess) return@withContext res
+            val ex = res.exceptionOrNull()
+            if (ex is CancellationException) throw ex
+            lastError = ex
+            val retryable = attempt < 2 && (ex is IOException || (ex is BridgeHttpException && isRetryableHttpCode(ex.statusCode)))
+            if (!retryable) return@withContext res
+            kotlinx.coroutines.delay(450L * (1L shl attempt))
+        }
+        Result.failure(lastError ?: IOException("Image load failed"))
+    }
+
     suspend fun respondToAlert(
         credentials: StoredCredentials,
         alertId: String,

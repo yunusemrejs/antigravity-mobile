@@ -74,6 +74,8 @@ fun SwarmScreen(
     onRefreshSwarms: () -> Unit,
     onRefreshSwarmDetail: (String) -> Unit,
     onPostSwarmMessage: (swarmId: String, text: String, target: String) -> Unit,
+    onLinkClick: (href: String, label: String) -> Unit = { _, _ -> },
+    onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
     snackbarHost: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -88,6 +90,8 @@ fun SwarmScreen(
             onSendMessage = { text, target ->
                 selectedSwarmDetail?.swarm?.id?.let { id -> onPostSwarmMessage(id, text, target) }
             },
+            onLinkClick = onLinkClick,
+            onLoadImageBytes = onLoadImageBytes,
             snackbarHost = snackbarHost,
             modifier = modifier,
         )
@@ -285,6 +289,8 @@ private fun SwarmBoardDetailView(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onSendMessage: (text: String, target: String) -> Unit,
+    onLinkClick: (href: String, label: String) -> Unit = { _, _ -> },
+    onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
     snackbarHost: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -399,7 +405,11 @@ private fun SwarmBoardDetailView(
                     }
 
                     items(detail.messages, key = { "${it.seq}-${it.agent}" }) { msg ->
-                        EditorialBoardMessageRow(message = msg)
+                        EditorialBoardMessageRow(
+                            message = msg,
+                            onLinkClick = onLinkClick,
+                            onLoadImageBytes = onLoadImageBytes,
+                        )
                     }
 
                     if (detail.outbox.isNotEmpty()) {
@@ -428,6 +438,8 @@ private fun SwarmBoardDetailView(
                                         markdown = entry.text,
                                         textStyle = MaterialTheme.typography.bodyMedium,
                                         highlightMentions = true,
+                                        onLinkClick = onLinkClick,
+                                        onLoadImageBytes = onLoadImageBytes,
                                     )
                                 }
                             }
@@ -532,7 +544,11 @@ private fun SwarmThreadCard(thread: SwarmThread) {
 }
 
 @Composable
-private fun EditorialBoardMessageRow(message: SwarmBoardMessage) {
+private fun EditorialBoardMessageRow(
+    message: SwarmBoardMessage,
+    onLinkClick: (href: String, label: String) -> Unit = { _, _ -> },
+    onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
+) {
     val statusColors = LocalAntigravityStatusColors.current
     val isCoordinator = message.agent == "coordinator"
 
@@ -580,6 +596,8 @@ private fun EditorialBoardMessageRow(message: SwarmBoardMessage) {
             markdown = message.text,
             textStyle = MaterialTheme.typography.bodyLarge,
             highlightMentions = true,
+            onLinkClick = onLinkClick,
+            onLoadImageBytes = onLoadImageBytes,
             modifier = Modifier.fillMaxWidth(),
         )
     }

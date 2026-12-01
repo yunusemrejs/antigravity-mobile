@@ -1175,3 +1175,154 @@ test("interactive notifications: live PreToolUse approval-wait, ask_question ans
     fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });
+
+test("v1.0.4: PC-exact pbtxt chat titles without LS + safe /api/v1/files & /api/v1/files/raw viewer endpoints", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agm-v104-data-"));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "agm-v104-home-"));
+  const appDataDir = path.join(fakeHome, ".gemini", "antigravity");
+  const brainDir = path.join(appDataDir, "brain");
+  const annDir = path.join(appDataDir, "annotations");
+  const projDir = path.join(fakeHome, "Desktop", "demo-proj");
+  const sshDir = path.join(fakeHome, ".ssh");
+  fs.mkdirSync(path.join(brainDir, "sess-pbtxt-1", ".system_generated", "logs"), { recursive: true });
+  fs.mkdirSync(annDir, { recursive: true });
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.mkdirSync(sshDir, { recursive: true });
+
+  // Disk-only session whose first user prompt differs from the exact PC title in annotations/<id>.pbtxt
+  fs.writeFileSync(
+    path.join(brainDir, "sess-pbtxt-1", ".system_generated", "logs", "transcript.jsonl"),
+    JSON.stringify({
+      type: "USER_INPUT",
+      status: "DONE",
+      timestamp: "2026-12-01T10:00:00Z",
+      content: `Active Workspaces:\n- ${projDir}\n<USER_REQUEST>bir daha kontrol et</USER_REQUEST>`,
+    }) + "\n",
+    "utf8"
+  );
+  // Real protobuf text format with octal UTF-8 escape (\303\274 -> ü) + pinned flag
+  fs.writeFileSync(
+    path.join(annDir, "sess-pbtxt-1.pbtxt"),
+    'title:"Buildpartner Plugin Antigravity S\\303\\274r\\303\\274m\\303\\274"  pinned:true  starred:true  last_user_view_time:{seconds:1796120000 nanos:0}\n',
+    "utf8"
+  );
+
+  // Sample Python file, valid 1x1 PNG, sensitive files, and an outside-$HOME symlink
+  const pyFile = path.join(projDir, "qwen35_msl_kernels.py");
+  fs.writeFileSync(pyFile, "import mlx.core as mx\n\ndef fused_kernel(x):\n    return x * 2\n", "utf8");
+
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
+    "base64"
+  );
+  const pngFile = path.join(projDir, "preview.png");
+  fs.writeFileSync(pngFile, pngBytes);
+
+  const envFile = path.join(projDir, ".env");
+  fs.writeFileSync(envFile, "API_KEY=super_secret_value\n", "utf8");
+
+  const sshKey = path.join(sshDir, "id_rsa");
+  fs.writeFileSync(sshKey, "-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n", "utf8");
+
+  const escapeSymlink = path.join(projDir, "escape_passwd.txt");
+  try {
+    fs.symlinkSync("/etc/passwd", escapeSymlink);
+  } catch {
+    // Ignore on platforms where symlink creation is restricted
+  }
+
+  const client = createAntigravityClient({
+    dataDir,
+    homeDir: fakeHome,
+    appDataDir,
+    lsAddress: "127.0.0.1:1",
+    csrfToken: "offline_test_token",
+    workspacePath: projDir,
+  });
+
+  const bridge = await startBridgeServer({
+    port: 0,
+    dataDir,
+    client,
+  });
+
+  try {
+    const pair = bridge.createPairing({ mode: "local" });
+    const ex = await fetch(`${bridge.localUrl}/api/v1/pair/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: pair.code, deviceName: "ViewerPhone", platform: "android" }),
+    }).then((r) => r.json());
+    const auth = { Authorization: `Bearer ${ex.token}` };
+
+    // 1. Offline-LS session title MUST match exact PC annotation title (with decoded UTF-8 octal escapes)
+    const sessionsRes = await fetch(`${bridge.localUrl}/api/v1/sessions`, { headers: auth }).then((r) => r.json());
+    const pbSession = sessionsRes.sessions.find((s) => s.id === "sess-pbtxt-1");
+    assert.ok(pbSession, "Disk session must be listed even when LS is offline");
+    assert.equal(pbSession.title, "Buildpartner Plugin Antigravity Sürümü");
+    assert.equal(pbSession.pinned, true);
+    assert.equal(pbSession.starred, true);
+
+    // 2. GET /api/v1/files with file:// URL + #L3-L4 line anchor
+    const fileUrl = `file://${pyFile}#L3-L4`;
+    const pyRes = await fetch(`${bridge.localUrl}/api/v1/files?path=${encodeURIComponent(fileUrl)}`, { headers: auth });
+    assert.equal(pyRes.status, 200);
+    const pyJson = await pyRes.json();
+    assert.equal(pyJson.ok, true);
+    assert.equal(pyJson.kind, "text");
+    assert.equal(pyJson.name, "qwen35_msl_kernels.py");
+    assert.equal(pyJson.language, "python");
+    assert.equal(pyJson.startLine, 3);
+    assert.equal(pyJson.endLine, 4);
+    assert.ok(pyJson.content.includes("def fused_kernel(x):"));
+
+    // 3. GET /api/v1/files for image returns metadata + rawUrl; GET /api/v1/files/raw streams PNG bytes
+    const imgMetaRes = await fetch(`${bridge.localUrl}/api/v1/files?path=${encodeURIComponent(pngFile)}`, { headers: auth });
+    assert.equal(imgMetaRes.status, 200);
+    const imgMeta = await imgMetaRes.json();
+    assert.equal(imgMeta.kind, "image");
+    assert.equal(imgMeta.mimeType, "image/png");
+    assert.ok(imgMeta.rawUrl && imgMeta.rawUrl.startsWith("/api/v1/files/raw?"));
+
+    const rawBearerRes = await fetch(`${bridge.localUrl}${imgMeta.rawUrl}`, { headers: auth });
+    assert.equal(rawBearerRes.status, 200);
+    assert.equal(rawBearerRes.headers.get("content-type"), "image/png");
+    assert.equal(rawBearerRes.headers.get("x-content-type-options"), "nosniff");
+    assert.deepEqual(Buffer.from(await rawBearerRes.arrayBuffer()), pngBytes);
+
+    // Also works with ?token= for <img> tags in PWA
+    const rawTokenRes = await fetch(
+      `${bridge.localUrl}${imgMeta.rawUrl}&token=${encodeURIComponent(ex.token)}`
+    );
+    assert.equal(rawTokenRes.status, 200);
+    assert.deepEqual(Buffer.from(await rawTokenRes.arrayBuffer()), pngBytes);
+
+    // 4. Negative security boundary checks
+    const envBlocked = await fetch(`${bridge.localUrl}/api/v1/files?path=${encodeURIComponent(envFile)}`, { headers: auth });
+    assert.equal(envBlocked.status, 403, ".env must be blocked by /api/v1/files");
+
+    const sshBlocked = await fetch(`${bridge.localUrl}/api/v1/files?path=${encodeURIComponent(sshKey)}`, { headers: auth });
+    assert.equal(sshBlocked.status, 403, "~/.ssh keys must be blocked by /api/v1/files");
+
+    const outsideBlocked = await fetch(`${bridge.localUrl}/api/v1/files?path=${encodeURIComponent("/etc/passwd")}`, { headers: auth });
+    assert.equal(outsideBlocked.status, 403, "Paths outside $HOME must be blocked");
+
+    if (fs.existsSync(escapeSymlink)) {
+      const symlinkBlocked = await fetch(
+        `${bridge.localUrl}/api/v1/files?path=${encodeURIComponent(escapeSymlink)}`,
+        { headers: auth }
+      );
+      assert.equal(symlinkBlocked.status, 403, "Symlinks escaping $HOME must be blocked");
+    }
+
+    const rawNonImage = await fetch(`${bridge.localUrl}/api/v1/files/raw?path=${encodeURIComponent(pyFile)}`, { headers: auth });
+    assert.equal(rawNonImage.status, 415, "/api/v1/files/raw must reject non-image files with 415");
+
+    const rawEnvBlocked = await fetch(`${bridge.localUrl}/api/v1/files/raw?path=${encodeURIComponent(envFile)}`, { headers: auth });
+    assert.equal(rawEnvBlocked.status, 403, "/api/v1/files/raw must reject sensitive files with 403");
+  } finally {
+    await bridge.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});

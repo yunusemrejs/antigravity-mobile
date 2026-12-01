@@ -38,13 +38,66 @@ const GIT_TIMEOUT_MS = 800;
 const GIT_DIFF_TIMEOUT_MS = 2500;
 const MAX_DIFF_FILES = 200;
 const MAX_DIFF_BYTES = 64 * 1024;
+const MAX_FILE_PREVIEW_BYTES = 256 * 1024;
+const MAX_RAW_IMAGE_BYTES = 15 * 1024 * 1024;
 const PROJECTS_CACHE_TTL_MS = 15_000;
+const SUMMARIES_CACHE_TTL_MS = 8_000;
 const SENSITIVE_FILE_RE =
-  /(?:^|\/)(?:\.env(?:\.(?!example$|sample$|template$)[^/]+)?|id_(?:rsa|ed25519|ecdsa)(?:\.[^/]+)?|auth\.json|devices\.json|credentials[^/]*\.json|[^/]*secret[^/]*\.(?:json|yaml|yml|txt|env)|[^/]+\.(?:pem|key|p12|pfx|jks|keystore|token))$/i;
+  /(?:^|\/)(?:\.env(?:\.(?!example$|sample$|template$)[^/]+)?|id_(?:rsa|ed25519|ecdsa)(?:\.[^/]+)?|auth\.json|devices\.json|credentials[^/]*\.json|\.netrc|[^/]*secret[^/]*\.(?:json|yaml|yml|txt|env)|[^/]+\.(?:pem|key|p12|pfx|jks|keystore|token))$/i;
+const SENSITIVE_DIR_RE = /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.kube|\.npmrc)(?:\/|$)/i;
+
+const IMAGE_MIME_BY_EXT = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".avif": "image/avif",
+};
+
+const LANG_BY_EXT = {
+  ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "jsx",
+  ".ts": "typescript", ".tsx": "tsx", ".py": "python", ".kt": "kotlin", ".kts": "kotlin",
+  ".java": "java", ".go": "go", ".rs": "rust", ".c": "c", ".h": "c", ".cpp": "cpp", ".hpp": "cpp",
+  ".mm": "objc", ".m": "objc", ".metal": "cpp", ".swift": "swift", ".rb": "ruby", ".php": "php",
+  ".sh": "bash", ".bash": "bash", ".zsh": "bash", ".json": "json", ".yaml": "yaml", ".yml": "yaml",
+  ".toml": "toml", ".xml": "xml", ".html": "html", ".css": "css", ".scss": "scss", ".sql": "sql",
+  ".md": "markdown", ".txt": "text", ".log": "text", ".jsonl": "json", ".csv": "csv", ".gradle": "groovy",
+};
+
+function decodePbtxtString(raw) {
+  if (!raw) return "";
+  // Handle protobuf text-format octal byte escapes (e.g. \303\274 -> ü) and standard escapes
+  const bytes = [];
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "\\" && i + 1 < raw.length) {
+      const next = raw[i + 1];
+      if (next >= "0" && next <= "7") {
+        const oct = raw.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)?.[0] || next;
+        bytes.push(parseInt(oct, 8) & 0xff);
+        i += oct.length;
+        continue;
+      }
+      const map = { n: 10, r: 13, t: 9, '"': 34, "'": 39, "\\": 92 };
+      if (map[next] !== undefined) {
+        bytes.push(map[next]);
+        i += 1;
+        continue;
+      }
+    }
+    const charBytes = Buffer.from(ch, "utf8");
+    for (const b of charBytes) bytes.push(b);
+  }
+  return Buffer.from(bytes).toString("utf8").trim();
+}
 
 function isSensitiveDiffPath(relPath) {
   const norm = String(relPath || "").replace(/\\/g, "/").replace(/^\.\//, "");
-  return SENSITIVE_FILE_RE.test(norm);
+  return SENSITIVE_FILE_RE.test(norm) || SENSITIVE_DIR_RE.test(norm);
 }
 
 function validateSafeRepoRelPath(repoRoot, relPath) {
@@ -617,10 +670,112 @@ export function createAntigravityClient(options = {}) {
   const rpcTimeoutMs = Number(options.rpcTimeoutMs) || 6000;
 
   let projectsCache = { ts: 0, data: null };
+  let summariesDbCache = { ts: 0, mtimeMs: 0, map: new Map() };
+  const annotationCache = new Map(); // convId -> { mtimeMs, data }
   let lastLsReachable = null;
   let lastListedSessions = [];
   const transcriptCache = new Map(); // `${convId}:${mtimeMs}:${size}:${includeEvents}` -> parsed summary
   const MAX_TRANSCRIPT_CACHE = 16;
+
+  function readPbtxtAnnotation(convId) {
+    try {
+      assertSafeId(convId, "conversationId");
+      const annDir = path.join(appDataDir, "annotations");
+      const annPath = assertInsideDir(annDir, path.join(annDir, `${convId}.pbtxt`));
+      const st = fs.statSync(annPath);
+      const mtimeMs = Math.trunc(st.mtimeMs);
+      const cached = annotationCache.get(convId);
+      if (cached && cached.mtimeMs === mtimeMs) return cached.data;
+      const raw = fs.readFileSync(annPath, "utf8");
+      const titleMatch = /(?:^|\s)title:\s*"((?:\\.|[^"\\])*)"/.exec(raw);
+      const data = {
+        title: titleMatch ? decodePbtxtString(titleMatch[1]) : null,
+        archived: /(?:^|\s)archived:\s*true\b/.test(raw),
+        pinned: /(?:^|\s)pinned:\s*true\b/.test(raw),
+        starred: /(?:^|\s)starred:\s*true\b/.test(raw),
+      };
+      if (annotationCache.size > 400) annotationCache.clear();
+      annotationCache.set(convId, { mtimeMs, data });
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  function loadSummariesDbIndex() {
+    const dbPath = path.join(appDataDir, "conversation_summaries.db");
+    const now = Date.now();
+    try {
+      const st = fs.statSync(dbPath);
+      const mtimeMs = Math.trunc(st.mtimeMs);
+      if (summariesDbCache.mtimeMs === mtimeMs && now - summariesDbCache.ts < SUMMARIES_CACHE_TTL_MS) {
+        return summariesDbCache.map;
+      }
+      const raw = execFileSync(
+        "sqlite3",
+        [
+          "-readonly",
+          "-json",
+          dbPath,
+          "SELECT conversation_id, title, preview, project_id, workspace_uris, parent_conversation_id FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 500;",
+        ],
+        {
+          encoding: "utf8",
+          timeout: 1200,
+          maxBuffer: 4 * 1024 * 1024,
+          stdio: ["ignore", "pipe", "ignore"],
+        }
+      );
+      const rows = JSON.parse(raw || "[]");
+      const map = new Map();
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row?.conversation_id) continue;
+        let workspacePath = null;
+        if (typeof row.workspace_uris === "string" && row.workspace_uris.trim()) {
+          try {
+            const uris = JSON.parse(row.workspace_uris);
+            if (Array.isArray(uris) && uris[0]) {
+              const u = String(uris[0]).trim();
+              workspacePath = u.startsWith("file://") ? decodeURIComponent(u.replace(/^file:\/\//i, "")) : u;
+            }
+          } catch {
+            // ignore malformed JSON
+          }
+        }
+        map.set(row.conversation_id, {
+          title: typeof row.title === "string" && row.title.trim() ? row.title.trim() : null,
+          preview: typeof row.preview === "string" && row.preview.trim() ? row.preview.trim() : null,
+          projectId: isGenuineProjectId(row.project_id) ? String(row.project_id).trim() : null,
+          workspacePath,
+          parentConversationId:
+            typeof row.parent_conversation_id === "string" && row.parent_conversation_id.trim()
+              ? row.parent_conversation_id.trim()
+              : null,
+        });
+      }
+      summariesDbCache = { ts: now, mtimeMs, map };
+      return map;
+    } catch {
+      return summariesDbCache.map;
+    }
+  }
+
+  function getLocalPcMetadata(convId) {
+    if (!convId) return null;
+    const ann = readPbtxtAnnotation(convId);
+    const sum = loadSummariesDbIndex().get(convId) || null;
+    if (!ann && !sum) return null;
+    return {
+      title: ann?.title || sum?.title || null,
+      preview: sum?.preview || null,
+      projectId: sum?.projectId || null,
+      workspacePath: sum?.workspacePath || null,
+      parentConversationId: sum?.parentConversationId || null,
+      archived: ann?.archived || false,
+      pinned: ann?.pinned || false,
+      starred: ann?.starred || false,
+    };
+  }
 
   function getLsEndpoint() {
     if (!lsAddressRaw || !csrfToken) return null;
@@ -935,8 +1090,10 @@ export function createAntigravityClient(options = {}) {
     const ann = conv?.annotations || {};
     const state = conv?.state || {};
     const id = conv?.id || diskHint?.id;
+    const pcMeta = id ? getLocalPcMetadata(id) : null;
     const title =
       (ann.title && String(ann.title).trim()) ||
+      (pcMeta?.title && String(pcMeta.title).trim()) ||
       (state.summary && String(state.summary).trim()) ||
       diskHint?.title ||
       "Untitled session";
@@ -944,29 +1101,33 @@ export function createAntigravityClient(options = {}) {
     const updatedAt = state.updateTime || diskHint?.updatedAt || meta.createTime || new Date().toISOString();
     const createdAt = meta.createTime || diskHint?.createdAt || updatedAt;
     const tags = [...new Set([...(Array.isArray(meta.tags) ? meta.tags : []), ...(Array.isArray(ann.tags) ? ann.tags : [])])];
-    const genuineProjectId = isGenuineProjectId(meta.projectId) ? meta.projectId.trim() : null;
+    const genuineProjectId = isGenuineProjectId(meta.projectId)
+      ? meta.projectId.trim()
+      : pcMeta?.projectId || null;
     const wsTag = tags.find((t) => typeof t === "string" && t.startsWith("workspace:"));
     const tagProjectName = wsTag ? wsTag.slice("workspace:".length) : null;
+    const resolvedWorkspace = diskHint?.workspacePath || pcMeta?.workspacePath || null;
 
     return {
       id,
       title: cleanSnippet(title, 120),
-      summary: state.summary ? cleanSnippet(state.summary, 180) : null,
+      summary: state.summary ? cleanSnippet(state.summary, 180) : pcMeta?.preview ? cleanSnippet(pcMeta.preview, 180) : null,
       lastMessage: diskHint?.lastMessage || (state.summary ? cleanSnippet(state.summary, 120) : null),
       status: normalizeRunState(state.runState),
       runState: state.runState || "RUN_STATE_IDLE",
       projectId: genuineProjectId,
       projectName:
+        (resolvedWorkspace ? path.basename(resolvedWorkspace) : null) ||
         diskHint?.projectName ||
         tagProjectName ||
         (genuineProjectId ? `project-${genuineProjectId.slice(0, 8)}` : "general"),
-      workspacePath: diskHint?.workspacePath || null,
-      parentConversationId: meta.parentConversationId || null,
+      workspacePath: resolvedWorkspace,
+      parentConversationId: meta.parentConversationId || pcMeta?.parentConversationId || null,
       rootConversationId: meta.rootConversationId || id,
       tags,
-      pinned: Boolean(ann.pinned),
-      starred: Boolean(ann.starred),
-      archived: Boolean(ann.archived),
+      pinned: Boolean(ann.pinned || pcMeta?.pinned),
+      starred: Boolean(ann.starred || pcMeta?.starred),
+      archived: Boolean(ann.archived || pcMeta?.archived),
       model: diskHint?.model || null,
       userTurns: diskHint?.userTurns ?? 0,
       totalErrors: diskHint?.totalErrors ?? 0,
@@ -2486,6 +2647,170 @@ export function createAntigravityClient(options = {}) {
     return buildWorkspaceDiff(realWs, detail.session.projectName || path.basename(realWs), { file });
   }
 
+  function resolveSafeLocalFile(rawInput) {
+    let raw = String(rawInput || "").trim();
+    if (!raw || raw.length > 1024 || raw.includes("\0")) {
+      return { ok: false, status: 400, error: "Invalid file path" };
+    }
+    let startLine = null;
+    let endLine = null;
+    const hashIdx = raw.indexOf("#");
+    if (hashIdx >= 0) {
+      const frag = raw.slice(hashIdx + 1);
+      raw = raw.slice(0, hashIdx);
+      const lm = /^L?(\d+)(?:-L?(\d+))?$/i.exec(frag.trim());
+      if (lm) {
+        startLine = Math.max(1, Number(lm[1]));
+        endLine = lm[2] ? Math.max(startLine, Number(lm[2])) : startLine;
+      }
+    }
+    if (/^file:\/\//i.test(raw)) {
+      raw = raw.replace(/^file:\/\//i, "");
+      if (/^\/[a-zA-Z]:\//.test(raw)) raw = raw.slice(1);
+    }
+    try {
+      raw = decodeURIComponent(raw);
+    } catch {
+      // keep raw if not percent-encoded
+    }
+    const colonLine = /^(.*?):(\d+)(?:-(\d+))?$/.exec(raw);
+    if (colonLine && !fs.existsSync(raw) && fs.existsSync(colonLine[1])) {
+      raw = colonLine[1];
+      if (!startLine) {
+        startLine = Math.max(1, Number(colonLine[2]));
+        endLine = colonLine[3] ? Math.max(startLine, Number(colonLine[3])) : startLine;
+      }
+    }
+    if (raw === "~" || raw.startsWith("~/")) {
+      raw = path.join(homeDir, raw.slice(2));
+    }
+    if (!path.isAbsolute(raw)) {
+      return { ok: false, status: 400, error: "Absolute file path required" };
+    }
+    let safeHome;
+    let realPath;
+    try {
+      safeHome = fs.realpathSync(homeDir);
+      realPath = fs.realpathSync(raw);
+    } catch {
+      return { ok: false, status: 404, error: "File not found on host" };
+    }
+    if (realPath !== safeHome && !realPath.startsWith(safeHome + path.sep)) {
+      return { ok: false, status: 403, error: "Access denied: path outside user home directory" };
+    }
+    const relFromHome = path.relative(safeHome, realPath).replace(/\\/g, "/");
+    if (isSensitiveDiffPath(relFromHome) || isSensitiveDiffPath(realPath)) {
+      return { ok: false, status: 403, error: "Sensitive credential or secret file is blocked for security" };
+    }
+    let st;
+    try {
+      st = fs.statSync(realPath);
+    } catch {
+      return { ok: false, status: 404, error: "File not found" };
+    }
+    if (!st.isFile()) {
+      return { ok: false, status: 400, error: "Path is a directory, not a file" };
+    }
+    return { ok: true, realPath, relFromHome, st, startLine, endLine };
+  }
+
+  function readLocalFilePreview(rawPath, { startLine: reqStart = null, endLine: reqEnd = null } = {}) {
+    const resolved = resolveSafeLocalFile(rawPath);
+    if (!resolved.ok) return resolved;
+    const { realPath, st } = resolved;
+    const name = path.basename(realPath);
+    const ext = path.extname(name).toLowerCase();
+    const imgMime = IMAGE_MIME_BY_EXT[ext] || null;
+    if (imgMime) {
+      return {
+        ok: true,
+        status: 200,
+        kind: "image",
+        name,
+        path: realPath,
+        mimeType: imgMime,
+        size: Math.trunc(st.size),
+        rawUrl: `/api/v1/files/raw?path=${encodeURIComponent(realPath)}`,
+      };
+    }
+
+    const readLen = Math.min(st.size, MAX_FILE_PREVIEW_BYTES);
+    let buf;
+    try {
+      const fd = fs.openSync(realPath, "r");
+      try {
+        buf = Buffer.alloc(readLen);
+        if (readLen > 0) fs.readSync(fd, buf, 0, readLen, 0);
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (err) {
+      return { ok: false, status: 500, error: err?.message || "Unable to read file" };
+    }
+
+    // Binary heuristic: NUL byte in first 4KB
+    const probeLen = Math.min(buf.length, 4096);
+    for (let i = 0; i < probeLen; i++) {
+      if (buf[i] === 0) {
+        return {
+          ok: true,
+          status: 200,
+          kind: "binary",
+          name,
+          path: realPath,
+          mimeType: "application/octet-stream",
+          size: Math.trunc(st.size),
+          message: `Binary file (${Math.round(st.size / 1024)} KB) cannot be previewed as text.`,
+        };
+      }
+    }
+
+    const content = redactSecrets(buf.toString("utf8"));
+    const totalLines = content ? content.split(/\r?\n/).length : 0;
+    const startLine = Number.isFinite(Number(reqStart)) && Number(reqStart) > 0
+      ? Math.trunc(Number(reqStart))
+      : resolved.startLine;
+    const endLine = Number.isFinite(Number(reqEnd)) && Number(reqEnd) > 0
+      ? Math.trunc(Number(reqEnd))
+      : resolved.endLine || startLine;
+
+    return {
+      ok: true,
+      status: 200,
+      kind: "text",
+      name,
+      path: realPath,
+      language: LANG_BY_EXT[ext] || "text",
+      size: Math.trunc(st.size),
+      totalLines,
+      startLine: startLine || null,
+      endLine: endLine || null,
+      content,
+      truncated: st.size > MAX_FILE_PREVIEW_BYTES,
+    };
+  }
+
+  function readLocalRawFile(rawPath) {
+    const resolved = resolveSafeLocalFile(rawPath);
+    if (!resolved.ok) return resolved;
+    const { realPath, st } = resolved;
+    const name = path.basename(realPath);
+    const ext = path.extname(name).toLowerCase();
+    const mimeType = IMAGE_MIME_BY_EXT[ext] || null;
+    if (!mimeType) {
+      return { ok: false, status: 415, error: "Raw preview only supports safe image formats" };
+    }
+    if (st.size > MAX_RAW_IMAGE_BYTES) {
+      return { ok: false, status: 413, error: "Image exceeds 15 MB mobile preview limit" };
+    }
+    try {
+      const buffer = fs.readFileSync(realPath);
+      return { ok: true, status: 200, buffer, mimeType, name, size: buffer.length, isSvg: ext === ".svg" };
+    } catch (err) {
+      return { ok: false, status: 500, error: err?.message || "Unable to read image" };
+    }
+  }
+
   return {
     brainDir,
     getLsConfigured: () => Boolean(getLsEndpoint()),
@@ -2499,6 +2824,8 @@ export function createAntigravityClient(options = {}) {
     listSessions,
     getSessionDetail,
     getSessionDiff,
+    readLocalFilePreview,
+    readLocalRawFile,
     createSession,
     updateSession,
     deleteSession,

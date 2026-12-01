@@ -181,6 +181,8 @@ fun ChatScreen(
     onDelete: () -> Unit,
     onOpenAttachedSwarm: (String) -> Unit,
     onOpenWorkspaceDiff: () -> Unit = {},
+    onLinkClick: (href: String, label: String) -> Unit = { _, _ -> },
+    onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
     snackbarHost: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -575,6 +577,8 @@ fun ChatScreen(
                                     EditorialChatMessageRow(
                                         event = keyed.event,
                                         availableModels = availableModels,
+                                        onLinkClick = onLinkClick,
+                                        onLoadImageBytes = onLoadImageBytes,
                                     )
                                 }
                             }
@@ -1041,6 +1045,8 @@ private fun AttachedSwarmBanner(
 private fun EditorialChatMessageRow(
     event: TranscriptEvent,
     availableModels: List<ModelCatalogEntry> = DEFAULT_ANTIGRAVITY_MODELS,
+    onLinkClick: (href: String, label: String) -> Unit = { _, _ -> },
+    onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
 ) {
     val statusColors = LocalAntigravityStatusColors.current
     val clipboardManager = LocalClipboardManager.current
@@ -1109,6 +1115,8 @@ private fun EditorialChatMessageRow(
                 Spacer(modifier = Modifier.width(8.dp))
                 MarkdownText(
                     markdown = event.text.ifBlank { "Turn encountered an error." },
+                    onLinkClick = onLinkClick,
+                    onLoadImageBytes = onLoadImageBytes,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1146,6 +1154,8 @@ private fun EditorialChatMessageRow(
             MarkdownText(
                 markdown = event.text,
                 textStyle = MaterialTheme.typography.bodyLarge,
+                onLinkClick = onLinkClick,
+                onLoadImageBytes = onLoadImageBytes,
                 modifier = Modifier.fillMaxWidth(),
             )
 

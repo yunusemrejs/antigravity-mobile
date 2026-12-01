@@ -4,6 +4,18 @@ All notable changes to **Antigravity Mobile** (`yunusemrejs/antigravity-mobile`)
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.4] - 2026-12-01
+
+### Added & Fixed
+- **Interactive File, Image, Swarm & Conversation Links + In-App Viewers (`server/`, `android/`, `mobile-web/`):**
+  - **Clickable Markdown Links & Multiline Link Support:** Upgraded both Native Android (`MarkdownText.kt`, `MainActivity.kt`) and PWA (`mobile-web/app.js`, `agm-pwa-v16`) markdown renderers so `[file.py](file:///path#L10-L25)`, `[Open the Swarm\nUI](sidecar://swarm/swarm_board/?auto_open=false)`, `[Chat](conversation://<id>)`, `![caption](file:///path.png)`, and `https://` links render as interactive controls instead of raw unclickable markdown text, while blocking unsafe `javascript:`/`vbscript:`/`data:` URLs.
+  - **In-App File & Code Viewer (`GET /api/v1/files`):** Added a safe host file-preview endpoint jailed strictly inside `$HOME` via `fs.realpathSync` (blocking `.env*`, `~/.ssh`, `~/.aws`, `*.pem`, `*.key`, `devices.json`, `auth.json`, and escaping symlinks, with secret redaction and a 256 KB cap). Tapping any local file link opens an in-app bottom-sheet code viewer with line numbers, syntax highlighting, `#Lstart-Lend` emerald highlight + auto-scroll, and 1-tap Copy on both Android and PWA.
+  - **In-App Zoomable Image Viewer & Inline Image Cards (`GET /api/v1/files/raw`):** Added an image-only raw endpoint (`15 MB` cap, `nosniff`, SVG sandbox CSP) backing inline markdown image preview cards and a full-screen zoomable image viewer (pinch/double-tap zoom on Android; `+`/`-`/tap-to-zoom on PWA).
+  - **Swarm & Conversation Deep Routing:** Tapping `sidecar://swarm/...` opens the attached Swarm Room directly (falling back cleanly to the Swarms list), and tapping `conversation://...` navigates directly to that chat session.
+- **PC-Exact Chat Titles Even When Language Server Is Offline (`server/antigravity-client.mjs`):**
+  - Added local readers for Antigravity's desktop title stores (`~/.gemini/antigravity/annotations/<id>.pbtxt` with protobuf octal UTF-8 decoding for Turkish/Unicode titles + `pinned`/`starred`/`archived` flags, and read-only `sqlite3` lookup on `~/.gemini/antigravity/conversation_summaries.db` with mtime caching).
+  - Updated `normalizeConversation` so mobile chat titles always match the exact titles displayed in Antigravity on PC rather than falling back to truncated first user prompts.
+
 ## [1.0.3] - 2026-12-01
 
 ### Added & Improved

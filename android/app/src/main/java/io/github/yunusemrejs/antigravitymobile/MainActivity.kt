@@ -2,6 +2,7 @@ package io.github.yunusemrejs.antigravitymobile
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -38,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yunusemrejs.antigravitymobile.service.AntigravityMonitorService
 import io.github.yunusemrejs.antigravitymobile.ui.components.ActionPromptBanner
 import io.github.yunusemrejs.antigravitymobile.ui.components.ChatSidebarSheet
+import io.github.yunusemrejs.antigravitymobile.ui.components.FilePreviewBottomSheet
 import io.github.yunusemrejs.antigravitymobile.ui.components.ModelPickerBottomSheet
 import io.github.yunusemrejs.antigravitymobile.ui.components.WorkspaceDiffBottomSheet
 import io.github.yunusemrejs.antigravitymobile.ui.screens.AgentsScreen
@@ -186,6 +188,41 @@ private fun AntigravityChatRootShell(
         }
     }
 
+    fun handleMarkdownLink(href: String, label: String) {
+        val raw = href.trim()
+        val lower = raw.lowercase()
+        when {
+            lower.startsWith("sidecar://swarm") -> {
+                val swarmId = uiState.selectedSessionDetail?.swarm?.id
+                    ?: uiState.selectedSessionDetail?.session?.takeIf { it.hasSwarm }?.id
+                    ?: uiState.selectedSessionId?.takeIf { sid -> uiState.swarms.any { it.id == sid } }
+                    ?: uiState.swarms.firstOrNull()?.id
+                if (!swarmId.isNullOrBlank()) {
+                    viewModel.openSwarmFromSession(swarmId)
+                } else {
+                    viewModel.selectSurface(AppSurface.SWARMS)
+                }
+            }
+            lower.startsWith("conversation://") -> {
+                val convId = raw.removePrefix("conversation://").substringBefore('?').trim('/')
+                if (convId.isNotBlank()) {
+                    viewModel.openSession(convId)
+                }
+            }
+            lower.startsWith("file://") || raw.startsWith("/") || raw.startsWith("~/") -> {
+                viewModel.openFilePreview(raw, label)
+            }
+            lower.startsWith("https://") || lower.startsWith("http://") -> {
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(raw)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }
+            }
+        }
+    }
+
     // Native Android back gesture routing matching ChatGPT Mobile
     BackHandler(
         enabled = drawerState.isOpen ||
@@ -320,6 +357,8 @@ private fun AntigravityChatRootShell(
                             viewModel.openSessionDiff(activeSessionId, title)
                         }
                     },
+                    onLinkClick = ::handleMarkdownLink,
+                    onLoadImageBytes = viewModel::loadInlineImageBytes,
                     snackbarHost = sharedSnackbarHost,
                 )
             }
@@ -377,6 +416,8 @@ private fun AntigravityChatRootShell(
                     onRefreshSwarms = { viewModel.refreshAll() },
                     onRefreshSwarmDetail = viewModel::selectSwarm,
                     onPostSwarmMessage = viewModel::postSwarmMessage,
+                    onLinkClick = ::handleMarkdownLink,
+                    onLoadImageBytes = viewModel::loadInlineImageBytes,
                     snackbarHost = sharedSnackbarHost,
                 )
             }
@@ -473,6 +514,18 @@ private fun AntigravityChatRootShell(
             onToggleFile = viewModel::toggleDiffFile,
             onRefresh = viewModel::refreshWorkspaceDiff,
             onDismiss = viewModel::closeDiffViewer,
+        )
+    }
+
+    if (uiState.filePreviewVisible) {
+        FilePreviewBottomSheet(
+            title = uiState.filePreviewTitle,
+            path = uiState.filePreviewPath,
+            preview = uiState.filePreviewResponse,
+            imageBytes = uiState.filePreviewImageBytes,
+            isLoading = uiState.isLoadingFilePreview,
+            errorMessage = uiState.filePreviewError,
+            onDismiss = viewModel::closeFilePreview,
         )
     }
 }

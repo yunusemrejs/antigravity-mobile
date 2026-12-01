@@ -14,6 +14,7 @@ import io.github.yunusemrejs.antigravitymobile.data.AlertRespondRequest
 import io.github.yunusemrejs.antigravitymobile.data.BridgeApiClient
 import io.github.yunusemrejs.antigravitymobile.data.CreateSessionRequest
 import io.github.yunusemrejs.antigravitymobile.data.FileDiffResponse
+import io.github.yunusemrejs.antigravitymobile.data.FilePreviewResponse
 import io.github.yunusemrejs.antigravitymobile.data.McpServer
 import io.github.yunusemrejs.antigravitymobile.data.ModelCatalogEntry
 import io.github.yunusemrejs.antigravitymobile.data.Overview
@@ -124,6 +125,15 @@ data class AntigravityUiState(
     val expandedDiffFiles: Set<String> = emptySet(),
     val fileDiffCache: Map<String, FileDiffResponse> = emptyMap(),
     val loadingDiffFiles: Set<String> = emptySet(),
+
+    // In-app File & Image Viewer sheet
+    val filePreviewVisible: Boolean = false,
+    val filePreviewTitle: String = "",
+    val filePreviewPath: String = "",
+    val filePreviewResponse: FilePreviewResponse? = null,
+    val filePreviewImageBytes: ByteArray? = null,
+    val isLoadingFilePreview: Boolean = false,
+    val filePreviewError: String? = null,
 
     // Swarms
     val swarms: List<Swarm> = emptyList(),
@@ -672,6 +682,95 @@ class AntigravityViewModel(application: Application) : AndroidViewModel(applicat
 
     fun closeDiffViewer() {
         _uiState.update { it.copy(diffSheetVisible = false) }
+    }
+
+    // -----------------------------------------------------------------------
+    // In-App File & Image Preview Viewer (`file://`, local paths, inline images)
+    // -----------------------------------------------------------------------
+
+    private val inlineImageCache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 12
+    }
+
+    suspend fun loadInlineImageBytes(rawTarget: String): ByteArray? {
+        val creds = _uiState.value.credentials ?: return null
+        val clean = rawTarget.trim()
+        if (clean.isEmpty()) return null
+        synchronized(inlineImageCache) {
+            inlineImageCache[clean]?.let { return it }
+        }
+        val fetched = api.fetchRawFileBytes(creds, clean).getOrNull() ?: return null
+        if (fetched.isNotEmpty()) {
+            synchronized(inlineImageCache) {
+                inlineImageCache[clean] = fetched
+            }
+        }
+        return fetched
+    }
+
+    fun openFilePreview(rawTarget: String, displayLabel: String = "") {
+        val creds = _uiState.value.credentials ?: return
+        val trimmed = rawTarget.trim()
+        if (trimmed.isEmpty()) return
+        val fallbackName = displayLabel.ifBlank {
+            trimmed.substringBefore('#').substringAfterLast('/').ifBlank { "File" }
+        }
+        _uiState.update {
+            it.copy(
+                filePreviewVisible = true,
+                filePreviewTitle = fallbackName,
+                filePreviewPath = trimmed,
+                filePreviewResponse = null,
+                filePreviewImageBytes = null,
+                isLoadingFilePreview = true,
+                filePreviewError = null,
+            )
+        }
+        viewModelScope.launch {
+            api.getFilePreview(creds, trimmed)
+                .onSuccess { res ->
+                    if (res.kind == "image") {
+                        val imgBytes = loadInlineImageBytes(res.path.ifBlank { trimmed })
+                        _uiState.update {
+                            it.copy(
+                                filePreviewResponse = res,
+                                filePreviewImageBytes = imgBytes,
+                                isLoadingFilePreview = false,
+                                filePreviewError = if (imgBytes == null && res.mimeType != "image/svg+xml") {
+                                    "Could not load image from host."
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                filePreviewResponse = res,
+                                isLoadingFilePreview = false,
+                                filePreviewError = null,
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingFilePreview = false,
+                            filePreviewError = err.message ?: "Unable to open file preview",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun closeFilePreview() {
+        _uiState.update {
+            it.copy(
+                filePreviewVisible = false,
+                filePreviewImageBytes = null,
+            )
+        }
     }
 
     fun startNewChat(project: ProjectInfo? = null) {

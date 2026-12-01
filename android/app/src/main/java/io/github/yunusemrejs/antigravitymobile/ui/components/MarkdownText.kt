@@ -1,6 +1,8 @@
 package io.github.yunusemrejs.antigravitymobile.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,22 +36,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,14 +72,16 @@ internal sealed interface MarkdownBlock {
     data class BulletItem(val marker: String, val text: String, val isOrdered: Boolean = false) : MarkdownBlock
     data class CodeBlock(val language: String?, val code: String) : MarkdownBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
+    data class ImageBlock(val alt: String, val source: String) : MarkdownBlock
     data object HorizontalRule : MarkdownBlock
 }
 
 /**
  * Editorial Compose Markdown renderer for ChatGPT-style Session Chat and Swarm Board messages.
  * Renders headings, syntax-highlighted fenced code blocks with language pill + working Copy button,
- * scrollable GFM tables, accent blockquotes, crisp lists, horizontal rules, **bold**, *italic*,
- * tinted `inline code`, [links](url), and optional `@mentions`.
+ * scrollable GFM tables, accent blockquotes, crisp lists, horizontal rules, inline images, **bold**,
+ * *italic*, tinted `inline code`, interactive clickable links (`file://`, `sidecar://`, `conversation://`,
+ * `https://`), and optional `@mentions`.
  */
 @Composable
 fun MarkdownText(
@@ -77,6 +90,8 @@ fun MarkdownText(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     highlightMentions: Boolean = false,
+    onLinkClick: ((href: String, label: String) -> Unit)? = null,
+    onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
 ) {
     val statusColors = LocalAntigravityStatusColors.current
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -105,13 +120,14 @@ fun MarkdownText(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    val headingAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions) {
+                    val headingAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions, onLinkClick) {
                         buildInlineAnnotatedString(
                             raw = block.text,
                             inlineCodeBg = inlineCodeBg,
                             inlineCodeFg = inlineCodeFg,
                             accentColor = accentColor,
                             highlightMentions = highlightMentions,
+                            onLinkClick = onLinkClick,
                         )
                     }
                     Column(modifier = Modifier.padding(top = if (block.level <= 2) 6.dp else 3.dp)) {
@@ -128,13 +144,14 @@ fun MarkdownText(
                 }
 
                 is MarkdownBlock.BlockQuote -> {
-                    val quoteAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions) {
+                    val quoteAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions, onLinkClick) {
                         buildInlineAnnotatedString(
                             raw = block.text,
                             inlineCodeBg = inlineCodeBg,
                             inlineCodeFg = inlineCodeFg,
                             accentColor = accentColor,
                             highlightMentions = highlightMentions,
+                            onLinkClick = onLinkClick,
                         )
                     }
                     Surface(
@@ -172,13 +189,14 @@ fun MarkdownText(
                 }
 
                 is MarkdownBlock.BulletItem -> {
-                    val bulletAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions) {
+                    val bulletAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions, onLinkClick) {
                         buildInlineAnnotatedString(
                             raw = block.text,
                             inlineCodeBg = inlineCodeBg,
                             inlineCodeFg = inlineCodeFg,
                             accentColor = accentColor,
                             highlightMentions = highlightMentions,
+                            onLinkClick = onLinkClick,
                         )
                     }
                     Row(
@@ -214,13 +232,14 @@ fun MarkdownText(
                 }
 
                 is MarkdownBlock.Paragraph -> {
-                    val paragraphAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions) {
+                    val paragraphAnnotated = remember(block.text, inlineCodeBg, inlineCodeFg, accentColor, highlightMentions, onLinkClick) {
                         buildInlineAnnotatedString(
                             raw = block.text,
                             inlineCodeBg = inlineCodeBg,
                             inlineCodeFg = inlineCodeFg,
                             accentColor = accentColor,
                             highlightMentions = highlightMentions,
+                            onLinkClick = onLinkClick,
                         )
                     }
                     Text(
@@ -246,6 +265,16 @@ fun MarkdownText(
                         inlineCodeFg = inlineCodeFg,
                         accentColor = accentColor,
                         highlightMentions = highlightMentions,
+                        onLinkClick = onLinkClick,
+                    )
+                }
+
+                is MarkdownBlock.ImageBlock -> {
+                    MarkdownInlineImageCard(
+                        alt = block.alt,
+                        source = block.source,
+                        onOpen = { onLinkClick?.invoke(block.source, block.alt.ifBlank { "Image" }) },
+                        onLoadImageBytes = onLoadImageBytes,
                     )
                 }
 
@@ -262,6 +291,75 @@ fun MarkdownText(
 }
 
 @Composable
+private fun MarkdownInlineImageCard(
+    alt: String,
+    source: String,
+    onOpen: () -> Unit,
+    onLoadImageBytes: (suspend (String) -> ByteArray?)?,
+) {
+    val statusColors = LocalAntigravityStatusColors.current
+    val loadedBytes by produceState<ByteArray?>(initialValue = null, source, onLoadImageBytes) {
+        value = if (onLoadImageBytes != null) runCatching { onLoadImageBytes(source) }.getOrNull() else null
+    }
+    val bitmap = remember(loadedBytes) {
+        val bytes = loadedBytes ?: return@remember null
+        if (bytes.isEmpty()) null else runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+    }
+    val displayName = alt.ifBlank {
+        source.substringAfterLast('/').substringBefore('#').ifBlank { "Image preview" }
+    }
+
+    Surface(
+        onClick = onOpen,
+        color = statusColors.surfaceElevated,
+        border = BorderStroke(1.dp, statusColors.borderSubtle),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 240.dp),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Image,
+                    contentDescription = null,
+                    tint = statusColors.running,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "Open ↗",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColors.running,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MarkdownTableCard(
     headers: List<String>,
     rows: List<List<String>>,
@@ -269,6 +367,7 @@ private fun MarkdownTableCard(
     inlineCodeFg: Color,
     accentColor: Color,
     highlightMentions: Boolean,
+    onLinkClick: ((href: String, label: String) -> Unit)? = null,
 ) {
     val statusColors = LocalAntigravityStatusColors.current
     val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
@@ -299,6 +398,7 @@ private fun MarkdownTableCard(
                                 inlineCodeFg = inlineCodeFg,
                                 accentColor = accentColor,
                                 highlightMentions = highlightMentions,
+                                onLinkClick = onLinkClick,
                             ),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
@@ -333,6 +433,7 @@ private fun MarkdownTableCard(
                                 inlineCodeFg = inlineCodeFg,
                                 accentColor = accentColor,
                                 highlightMentions = highlightMentions,
+                                onLinkClick = onLinkClick,
                             ),
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
@@ -558,6 +659,8 @@ private val ORDERED_LIST_REGEX = Regex("^(\\d+\\.)\\s+(.*)$")
 private val HEADING_REGEX = Regex("^(#{1,4})\\s+(.*)$")
 private val HR_REGEX = Regex("^([-*_])(?:\\s*\\1){2,}$")
 private val TABLE_SEP_REGEX = Regex("^\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)*\\|?$")
+private val STANDALONE_IMAGE_REGEX = Regex("^!\\[([^\\]]*)]\\(([^)\\s]+)\\)$")
+private val MULTILINE_LINK_REGEX = Regex("(!?\\[[^\\]]*?)\\n([^\\]]*]\\([^)\\s]+\\))")
 
 private fun splitTableRow(line: String): List<String> {
     var trimmed = line.trim()
@@ -567,7 +670,11 @@ private fun splitTableRow(line: String): List<String> {
 }
 
 internal fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
-    val lines = raw.replace("\r\n", "\n").split('\n')
+    // Collapse line-wrapped markdown links such as `[Open the Swarm\nUI](sidecar://...)`
+    val normalizedRaw = MULTILINE_LINK_REGEX.replace(raw.replace("\r\n", "\n")) { m ->
+        "${m.groupValues[1].trimEnd()} ${m.groupValues[2].trimStart()}"
+    }
+    val lines = normalizedRaw.split('\n')
     val blocks = mutableListOf<MarkdownBlock>()
     val paragraphBuffer = mutableListOf<String>()
 
@@ -600,6 +707,19 @@ internal fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
 
         if (trimmed.isEmpty()) {
             flushParagraph()
+            i += 1
+            continue
+        }
+
+        val imgMatch = STANDALONE_IMAGE_REGEX.matchEntire(trimmed)
+        if (imgMatch != null) {
+            flushParagraph()
+            blocks.add(
+                MarkdownBlock.ImageBlock(
+                    alt = imgMatch.groupValues[1].trim(),
+                    source = imgMatch.groupValues[2].trim(),
+                )
+            )
             i += 1
             continue
         }
@@ -683,8 +803,28 @@ internal fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
 }
 
 private val INLINE_TOKEN_REGEX = Regex(
-    "`([^`]+)`|\\[([^\\]]+)]\\((https?://[^)\\s]+)\\)|\\*\\*([^*]+)\\*\\*|__([^_]+)__|(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)|(@[a-zA-Z0-9_-]+)"
+    "!?\\[([^\\]]+)]\\(([^)\\s]+)\\)|`([^`]+)`|\\*\\*([^*]+)\\*\\*|__([^_]+)__|(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)|(@[a-zA-Z0-9_-]+)"
 )
+
+private fun formatLinkDisplayText(rawLabel: String, href: String): String {
+    val cleanLabel = rawLabel.trim().removeSurrounding("`").trim().replace(Regex("\\s+"), " ")
+    val lower = href.lowercase()
+    return when {
+        lower.startsWith("sidecar://") -> "$cleanLabel ↗"
+        lower.startsWith("conversation://") -> "$cleanLabel ↗"
+        lower.startsWith("file://") || href.startsWith("/") || href.startsWith("~/") -> {
+            val hash = href.substringAfter("#", "")
+            val lineSuffix = Regex("^L?(\\d+(?:-L?\\d+)?)$", RegexOption.IGNORE_CASE)
+                .matchEntire(hash)?.groupValues?.get(1)?.replace("L", "", ignoreCase = true)
+            if (lineSuffix != null && !cleanLabel.contains(":$lineSuffix") && !cleanLabel.contains("#L")) {
+                "$cleanLabel:$lineSuffix"
+            } else {
+                cleanLabel
+            }
+        }
+        else -> cleanLabel
+    }
+}
 
 private fun buildInlineAnnotatedString(
     raw: String,
@@ -692,14 +832,16 @@ private fun buildInlineAnnotatedString(
     inlineCodeFg: Color,
     accentColor: Color,
     highlightMentions: Boolean,
+    onLinkClick: ((href: String, label: String) -> Unit)? = null,
 ): AnnotatedString = buildAnnotatedString {
     var cursor = 0
     for (match in INLINE_TOKEN_REGEX.findAll(raw)) {
         if (match.range.first > cursor) {
             append(raw.substring(cursor, match.range.first))
         }
-        val codeGroup = match.groups[1]?.value
-        val linkLabel = match.groups[2]?.value
+        val linkLabel = match.groups[1]?.value
+        val linkHref = match.groups[2]?.value
+        val codeGroup = match.groups[3]?.value
         val boldStars = match.groups[4]?.value
         val boldUnders = match.groups[5]?.value
         val italicGroup = match.groups[6]?.value
@@ -719,15 +861,55 @@ private fun buildInlineAnnotatedString(
                     append("\u00A0$codeGroup\u00A0")
                 }
             }
-            linkLabel != null -> {
-                withStyle(
-                    SpanStyle(
-                        color = accentColor,
-                        fontWeight = FontWeight.Medium,
-                        textDecoration = TextDecoration.Underline,
-                    )
-                ) {
-                    append(linkLabel)
+            linkLabel != null && linkHref != null -> {
+                val lowerHref = linkHref.lowercase()
+                val isUnsafe = lowerHref.startsWith("javascript:") ||
+                    lowerHref.startsWith("vbscript:") ||
+                    lowerHref.startsWith("data:")
+                if (isUnsafe) {
+                    append(linkLabel.trim())
+                } else {
+                    val isFileLink = lowerHref.startsWith("file://") ||
+                        linkHref.startsWith("/") ||
+                        linkHref.startsWith("~/")
+                    val isSwarmOrConv = lowerHref.startsWith("sidecar://") || lowerHref.startsWith("conversation://")
+                    val linkStyle = when {
+                        isFileLink -> SpanStyle(
+                            fontFamily = FontFamily.Monospace,
+                            background = inlineCodeBg,
+                            color = inlineCodeFg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            textDecoration = TextDecoration.Underline,
+                        )
+                        isSwarmOrConv -> SpanStyle(
+                            background = accentColor.copy(alpha = 0.14f),
+                            color = accentColor,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        else -> SpanStyle(
+                            color = accentColor,
+                            fontWeight = FontWeight.Medium,
+                            textDecoration = TextDecoration.Underline,
+                        )
+                    }
+                    val displayText = formatLinkDisplayText(linkLabel, linkHref)
+                    val paddedDisplay = if (isFileLink || isSwarmOrConv) "\u00A0$displayText\u00A0" else displayText
+                    if (onLinkClick != null) {
+                        withLink(
+                            LinkAnnotation.Clickable(
+                                tag = linkHref,
+                                styles = TextLinkStyles(style = linkStyle),
+                                linkInteractionListener = { onLinkClick(linkHref, linkLabel.trim().removeSurrounding("`")) },
+                            )
+                        ) {
+                            append(paddedDisplay)
+                        }
+                    } else {
+                        withStyle(linkStyle) {
+                            append(paddedDisplay)
+                        }
+                    }
                 }
             }
             boldStars != null || boldUnders != null -> {

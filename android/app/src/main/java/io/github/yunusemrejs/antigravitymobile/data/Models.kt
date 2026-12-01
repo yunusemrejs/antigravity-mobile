@@ -317,6 +317,26 @@ data class SendPromptResponse(
     val error: String? = null,
 )
 
+@Immutable
+@Serializable
+data class FilePreviewResponse(
+    val ok: Boolean = true,
+    val kind: String = "text", // text | image | binary
+    val name: String = "",
+    val path: String = "",
+    val language: String? = null,
+    val mimeType: String? = null,
+    val size: Long = 0L,
+    val totalLines: Int = 0,
+    val startLine: Int? = null,
+    val endLine: Int? = null,
+    val content: String = "",
+    val truncated: Boolean = false,
+    val rawUrl: String? = null,
+    val message: String? = null,
+    val error: String? = null,
+)
+
 // ---------------------------------------------------------------------------
 // Swarms & Shared Message Board
 // ---------------------------------------------------------------------------

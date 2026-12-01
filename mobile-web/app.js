@@ -445,16 +445,94 @@ function stripMarkdownForPreview(raw) {
     .trim();
 }
 
-function renderInlineMarkdown(escapedLine, { highlightMentions = false } = {}) {
-  const codeSpans = [];
-  let s = escapedLine.replace(/`([^`\n]+)`/g, (_, inner) => {
-    const idx = codeSpans.length;
-    codeSpans.push(`<code class="md-code">${inner}</code>`);
-    return `@@IC_${idx}@@`;
-  });
+function decodeBasicEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
 
-  // Safe markdown link labels [label](url) -> styled text (no untrusted hrefs)
-  s = s.replace(/\[([^\]]+)\]\((?:[^()\s]+)\)/g, '<span class="md-link">$1</span>');
+function normalizeMultilineMarkdownLinks(text) {
+  const src = String(text || '');
+  const parts = src.split(/(```[\s\S]*?```)/g);
+  return parts
+    .map((chunk, idx) => {
+      if (idx % 2 === 1) return chunk;
+      return chunk.replace(/(!?\[[^\]\n]+(?:\n[^\]\n]+){1,3}\])\(([^\s)]+)\)/g, (_, bracketed, url) => {
+        const collapsed = bracketed.replace(/\s*\n\s*/g, ' ');
+        return `${collapsed}(${url})`;
+      });
+    })
+    .join('');
+}
+
+function classifyMarkdownHref(escapedHref) {
+  const raw = decodeBasicEntities(escapedHref).trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:')) {
+    return null;
+  }
+  if (lower.startsWith('sidecar://')) return 'swarm';
+  if (lower.startsWith('conversation://')) return 'conversation';
+  if (
+    lower.startsWith('file://') ||
+    raw.startsWith('/') ||
+    raw.startsWith('~/') ||
+    /^[a-zA-Z]:[/\\]/.test(raw)
+  ) {
+    return 'file';
+  }
+  if (lower.startsWith('https://') || lower.startsWith('http://')) return 'web';
+  return null;
+}
+
+function buildRawFileUrl(rawHref) {
+  const raw = decodeBasicEntities(rawHref).trim();
+  const lower = raw.toLowerCase();
+  if (lower.startsWith('https://') || lower.startsWith('http://')) return raw;
+  if (!state.auth?.baseUrl || !state.auth?.token) return '';
+  return `${state.auth.baseUrl}/api/v1/files/raw?path=${encodeURIComponent(raw)}&token=${encodeURIComponent(state.auth.token)}`;
+}
+
+function renderMarkdownImageCard(altEsc, srcEsc) {
+  const kind = classifyMarkdownHref(srcEsc);
+  if (kind !== 'file' && kind !== 'web') {
+    return `<span class="md-link">${altEsc || 'Image'}</span>`;
+  }
+  const imgUrl = buildRawFileUrl(srcEsc);
+  if (!imgUrl) return `<span class="md-link">${altEsc || 'Image'}</span>`;
+  const rawPath = decodeBasicEntities(srcEsc).replace(/^file:\/\//i, '').replace(/#.*$/, '');
+  const fallbackName = rawPath.split(/[/\\]/).filter(Boolean).pop() || 'Image';
+  const caption = altEsc && altEsc.trim() ? altEsc.trim() : esc(fallbackName);
+  return `<figure class="md-img-card" role="button" tabindex="0" data-md-img="${srcEsc}" data-md-alt="${caption}"><img src="${esc(imgUrl)}" alt="${caption}" loading="lazy"><figcaption class="md-img-caption"><span>${caption}</span><span class="md-img-caption-hint">Tap to zoom</span></figcaption></figure>`;
+}
+
+function renderInlineMarkdown(escapedLine, { highlightMentions = false } = {}) {
+  const placeholders = [];
+  const hold = (html) => {
+    const idx = placeholders.length;
+    placeholders.push(html);
+    return `@@MDH_${idx}@@`;
+  };
+
+  let s = escapedLine.replace(/`([^`\n]+)`/g, (_, inner) => hold(`<code class="md-code">${inner}</code>`));
+
+  // Inline markdown images ![alt](src)
+  s = s.replace(/!\[([^\]]*)\]\(([^()\s]+)\)/g, (_, alt, src) => hold(renderMarkdownImageCard(alt, src)));
+
+  // Interactive markdown links [label](href) for file://, sidecar://, conversation://, https://
+  s = s.replace(/\[([^\]]+)\]\(([^()\s]+)\)/g, (_, label, href) => {
+    const kind = classifyMarkdownHref(href);
+    if (!kind) return hold(`<span class="md-link">${label}</span>`);
+    const plainLabel = decodeBasicEntities(label).replace(/@@MDH_\d+@@/g, '').trim();
+    const icon = kind === 'swarm' ? '↗ ' : '';
+    return hold(
+      `<a href="#" class="md-link md-link-${kind}" data-md-href="${href}" data-md-kind="${kind}" data-md-label="${esc(plainLabel)}">${icon}${label}</a>`
+    );
+  });
 
   // Bold (**text**), italic (*text*), strikethrough (~~text~~)
   s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
@@ -466,8 +544,10 @@ function renderInlineMarkdown(escapedLine, { highlightMentions = false } = {}) {
     s = s.replace(/(^|[\s(>])(@[a-zA-Z0-9_-]{1,32})\b/g, '$1<span class="mention">$2</span>');
   }
 
-  // Restore inline code spans
-  s = s.replace(/@@IC_(\d+)@@/g, (_, i) => codeSpans[Number(i)] || '');
+  // Restore placeholders (run twice so inline code inside links restores cleanly)
+  for (let pass = 0; pass < 2; pass += 1) {
+    s = s.replace(/@@MDH_(\d+)@@/g, (_, i) => placeholders[Number(i)] || '');
+  }
   return s;
 }
 
@@ -559,8 +639,9 @@ const MD_TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
 function renderMarkdown(rawText, opts = {}) {
   if (!rawText) return '';
-  // Step 1: Escape EVERY HTML character before applying any formatting
-  const safe = esc(String(rawText).replace(/\r\n?/g, '\n'));
+  // Step 1: Collapse multiline markdown link labels outside fences, then escape ALL HTML
+  const normalized = normalizeMultilineMarkdownLinks(String(rawText).replace(/\r\n?/g, '\n'));
+  const safe = esc(normalized);
 
   // Step 2: Line-by-line parser with resilient fenced code block state machine + GFM tables
   const lines = safe.split('\n');
@@ -674,6 +755,15 @@ function renderMarkdown(rawText, opts = {}) {
       flushList();
       flushQuote();
       out.push('<hr class="md-hr">');
+      continue;
+    }
+
+    const standaloneImg = trimmed.match(/^!\[([^\]]*)\]\(([^()\s]+)\)$/);
+    if (standaloneImg) {
+      flushPara();
+      flushList();
+      flushQuote();
+      out.push(renderMarkdownImageCard(standaloneImg[1], standaloneImg[2]));
       continue;
     }
 
@@ -4606,8 +4696,256 @@ async function toggleDiffFileRow(relPath) {
   renderDiffSheet();
 }
 
+/* ==================== IN-APP FILE & IMAGE VIEWER ==================== */
+const filePreviewState = {
+  href: '',
+  label: '',
+  loading: false,
+  data: null,
+  error: '',
+  zoom: 1,
+};
+
+function formatFileSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function applyFilePreviewImageZoom() {
+  const img = $('file-preview-body')?.querySelector('.fp-image-el');
+  const label = $('file-preview-body')?.querySelector('.fp-zoom-label');
+  if (label) label.textContent = `${Math.round(filePreviewState.zoom * 100)}%`;
+  if (!img) return;
+  if (filePreviewState.zoom <= 1.01) {
+    img.classList.remove('is-zoomed');
+    img.style.width = '';
+  } else {
+    img.classList.add('is-zoomed');
+    img.style.width = `${Math.round(filePreviewState.zoom * 100)}%`;
+  }
+}
+
+function renderFilePreviewModal() {
+  const titleEl = $('file-preview-title');
+  const subEl = $('file-preview-sub');
+  const metaEl = $('file-preview-meta');
+  const bodyEl = $('file-preview-body');
+  const copyBtn = $('btn-file-preview-copy');
+  if (!bodyEl) return;
+
+  const data = filePreviewState.data;
+  const fallbackName = (filePreviewState.label || filePreviewState.href || 'File Preview')
+    .replace(/^file:\/\//i, '')
+    .replace(/#.*$/, '')
+    .split(/[/\\]/)
+    .filter(Boolean)
+    .pop() || 'File Preview';
+
+  if (titleEl) titleEl.textContent = data?.name || fallbackName;
+  if (subEl) subEl.textContent = data?.path || filePreviewState.href || '';
+
+  const showCopy = Boolean(data && data.kind === 'text' && data.content);
+  if (copyBtn) copyBtn.hidden = !showCopy;
+
+  if (filePreviewState.loading) {
+    if (metaEl) {
+      metaEl.hidden = true;
+      metaEl.innerHTML = '';
+    }
+    bodyEl.innerHTML = '<div class="fp-empty-state">Loading preview…</div>';
+    return;
+  }
+
+  if (filePreviewState.error || !data) {
+    if (metaEl) {
+      metaEl.hidden = true;
+      metaEl.innerHTML = '';
+    }
+    bodyEl.innerHTML = `<div class="fp-empty-state">${esc(filePreviewState.error || 'Unable to preview file.')}</div>`;
+    return;
+  }
+
+  const badges = [];
+  if (data.kind === 'image') {
+    badges.push(`<span class="fp-badge">${esc(data.mimeType || 'image')}</span>`);
+  } else if (data.kind === 'text') {
+    badges.push(`<span class="fp-badge">${esc((data.language || 'text').toUpperCase())}</span>`);
+  } else {
+    badges.push('<span class="fp-badge">BINARY</span>');
+  }
+  if (data.size > 0) {
+    badges.push(`<span class="fp-badge">${esc(formatFileSize(data.size))}</span>`);
+  }
+  if (data.kind === 'text' && data.totalLines > 0) {
+    const lineBadge = data.startLine
+      ? data.endLine && data.endLine > data.startLine
+        ? `L${data.startLine}–L${data.endLine}`
+        : `L${data.startLine}`
+      : `${data.totalLines} lines`;
+    badges.push(`<span class="fp-badge ${data.startLine ? 'fp-badge-live' : ''}">${esc(lineBadge)}</span>`);
+  }
+  if (data.truncated) {
+    badges.push('<span class="fp-badge fp-badge-warn">Truncated 256 KB</span>');
+  }
+  if (metaEl) {
+    metaEl.innerHTML = badges.join('');
+    metaEl.hidden = badges.length === 0;
+  }
+
+  if (data.kind === 'image') {
+    const rawUrl = data.externalUrl
+      ? data.externalUrl
+      : data.rawUrl && state.auth?.baseUrl && state.auth?.token
+        ? `${state.auth.baseUrl}${data.rawUrl}${data.rawUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(state.auth.token)}`
+        : buildRawFileUrl(data.path || filePreviewState.href);
+    bodyEl.innerHTML = `
+      <div class="fp-image-stage">
+        <div class="fp-image-toolbar">
+          <span class="fp-zoom-label mono">${Math.round(filePreviewState.zoom * 100)}%</span>
+          <div class="fp-zoom-controls">
+            <button type="button" class="btn btn-secondary btn-xs btn-pill" data-fp-zoom="out" aria-label="Zoom out">−</button>
+            <button type="button" class="btn btn-secondary btn-xs btn-pill" data-fp-zoom="reset">100%</button>
+            <button type="button" class="btn btn-secondary btn-xs btn-pill" data-fp-zoom="in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+        <div class="fp-image-viewport">
+          <img class="fp-image-el" src="${esc(rawUrl)}" alt="${esc(data.name || 'Image')}" data-fp-zoom="toggle">
+        </div>
+      </div>`;
+    applyFilePreviewImageZoom();
+    return;
+  }
+
+  if (data.kind === 'binary') {
+    bodyEl.innerHTML = `<div class="fp-empty-state">${esc(data.message || 'Binary file cannot be previewed as text.')}</div>`;
+    return;
+  }
+
+  const lines = String(data.content || '').split(/\r?\n/);
+  const hlStart = Number(data.startLine) || 0;
+  const hlEnd = Number(data.endLine) || hlStart;
+  const rowsHtml = lines
+    .map((line, i) => {
+      const ln = i + 1;
+      const isHl = hlStart > 0 && ln >= hlStart && ln <= hlEnd;
+      const highlighted = highlightEscapedCode(esc(line), data.language || 'text');
+      return `<div class="fp-line${isHl ? ' fp-line-hl' : ''}" data-fp-ln="${ln}"><span class="fp-ln">${ln}</span><span class="fp-code">${highlighted || ' '}</span></div>`;
+    })
+    .join('');
+
+  bodyEl.innerHTML = `<div class="fp-code-wrap">${rowsHtml}</div>`;
+  if (hlStart > 0) {
+    requestAnimationFrame(() => {
+      const target = bodyEl.querySelector(`[data-fp-ln="${hlStart}"]`);
+      if (target) target.scrollIntoView({ block: 'center' });
+    });
+  }
+}
+
+async function openFilePreviewModal(rawHref, label = '', { forceImage = false } = {}) {
+  const href = String(rawHref || '').trim();
+  if (!href) return;
+  filePreviewState.href = href;
+  filePreviewState.label = label || '';
+  filePreviewState.zoom = 1;
+  filePreviewState.error = '';
+
+  const lower = href.toLowerCase();
+  if (forceImage && (lower.startsWith('https://') || lower.startsWith('http://'))) {
+    filePreviewState.loading = false;
+    filePreviewState.data = {
+      ok: true,
+      kind: 'image',
+      name: label || href.split('/').pop() || 'Image',
+      path: href,
+      mimeType: 'image',
+      size: 0,
+      externalUrl: href,
+    };
+    renderFilePreviewModal();
+    openModal('modal-file-preview');
+    return;
+  }
+
+  filePreviewState.loading = true;
+  filePreviewState.data = null;
+  renderFilePreviewModal();
+  openModal('modal-file-preview');
+
+  try {
+    const res = await apiFetch(`/api/v1/files?path=${encodeURIComponent(href)}`, { skipEtag: true });
+    if (!res || res.ok === false) {
+      filePreviewState.error = res?.error || 'Unable to load file preview.';
+      filePreviewState.data = null;
+    } else {
+      filePreviewState.data = res;
+    }
+  } catch (err) {
+    filePreviewState.error = err?.message || 'Unable to load file preview.';
+    filePreviewState.data = null;
+  } finally {
+    filePreviewState.loading = false;
+    renderFilePreviewModal();
+  }
+}
+
+function resolveSwarmIdFromHref(href) {
+  try {
+    const parsed = new URL(href);
+    const param = parsed.searchParams.get('swarmId') || parsed.searchParams.get('conversationId') || parsed.searchParams.get('id');
+    if (param) return param;
+  } catch {
+    // Ignore non-standard URL syntax
+  }
+  const attached =
+    state.openSessionDetail?.swarmId ||
+    state.openSessionDetail?.swarm?.id ||
+    $('chat-swarm-banner')?.dataset?.swarmId ||
+    '';
+  if (attached) return attached;
+  const activeIds = new Set([state.openSessionId, state.openSessionDetail?.activeConversationId].filter(Boolean));
+  const matched = (state.swarms || []).find((sw) => activeIds.has(sw.id));
+  if (matched) return matched.id;
+  if ((state.swarms || []).length === 1) return state.swarms[0].id;
+  return '';
+}
+
+function handleMarkdownLinkClick(href, kind, label = '') {
+  const cleanHref = String(href || '').trim();
+  const resolvedKind = kind || classifyMarkdownHref(esc(cleanHref));
+  if (!cleanHref || !resolvedKind) return;
+
+  if (resolvedKind === 'swarm') {
+    const swarmId = resolveSwarmIdFromHref(cleanHref);
+    if (swarmId) {
+      openSwarmRoom(swarmId, { returnView: state.activeView === 'chat' ? 'chat' : 'swarms' });
+    } else {
+      setActiveView('swarms');
+      showToast('Opened Swarms list', 'info', 1600);
+    }
+    return;
+  }
+
+  if (resolvedKind === 'conversation') {
+    const convId = cleanHref.replace(/^conversation:\/\//i, '').replace(/^\/+/, '').split(/[?#]/)[0];
+    if (convId) openChatSession(convId);
+    return;
+  }
+
+  if (resolvedKind === 'file') {
+    openFilePreviewModal(cleanHref, label);
+    return;
+  }
+
+  if (resolvedKind === 'web') {
+    window.open(cleanHref, '_blank', 'noopener,noreferrer');
+  }
+}
+
 function closeAllModals() {
-  for (const id of ['modal-model-sheet', 'modal-composer-sheet', 'modal-session-menu', 'modal-diff-sheet', 'modal-rename', 'modal-confirm']) {
+  for (const id of ['modal-model-sheet', 'modal-composer-sheet', 'modal-session-menu', 'modal-diff-sheet', 'modal-file-preview', 'modal-rename', 'modal-confirm']) {
     closeModal(id);
   }
   stopCameraScanner();
@@ -5074,6 +5412,43 @@ function bindEvents() {
           if (ok) flashCopiedButton(copyMsgBtn, copyMsgBtn.querySelector('.copy-label'));
         });
       }
+      return;
+    }
+
+    // Interactive markdown links (file://, sidecar://swarm, conversation://, https://)
+    const mdLink = e.target.closest('[data-md-href]');
+    if (mdLink) {
+      e.preventDefault();
+      handleMarkdownLinkClick(mdLink.dataset.mdHref, mdLink.dataset.mdKind, mdLink.dataset.mdLabel || mdLink.textContent || '');
+      return;
+    }
+
+    // Inline markdown image card -> open zoomable image viewer
+    const mdImg = e.target.closest('[data-md-img]');
+    if (mdImg) {
+      e.preventDefault();
+      openFilePreviewModal(mdImg.dataset.mdImg, mdImg.dataset.mdAlt || 'Image', { forceImage: true });
+      return;
+    }
+
+    // Image viewer zoom controls & tap-to-toggle zoom
+    const zoomEl = e.target.closest('[data-fp-zoom]');
+    if (zoomEl) {
+      const action = zoomEl.dataset.fpZoom;
+      if (action === 'in') filePreviewState.zoom = Math.min(4, Number((filePreviewState.zoom + 0.5).toFixed(2)));
+      else if (action === 'out') filePreviewState.zoom = Math.max(1, Number((filePreviewState.zoom - 0.5).toFixed(2)));
+      else if (action === 'reset') filePreviewState.zoom = 1;
+      else if (action === 'toggle') filePreviewState.zoom = filePreviewState.zoom > 1.05 ? 1 : 2.25;
+      applyFilePreviewImageZoom();
+      return;
+    }
+
+    // Copy full text file from File Preview modal
+    const copyFileBtn = e.target.closest('#btn-file-preview-copy');
+    if (copyFileBtn && filePreviewState.data?.content) {
+      copyTextToClipboard(filePreviewState.data.content).then((ok) => {
+        if (ok) flashCopiedButton(copyFileBtn, copyFileBtn);
+      });
     }
   });
 
